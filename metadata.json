@@ -1,0 +1,6 @@
+{
+  "name": "Campus Rumble",
+  "description": "3D学園障害物サバイバルレースゲーム。体育祭・学校モチーフの7種のミニゲームをソロ（CPU戦）またはPeerJSのP2Pマルチプレイで楽しめます。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
