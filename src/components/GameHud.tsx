@@ -106,9 +106,11 @@ export function GameHud({
         {hud.safeColorLabel && hud.safeColorHex && (
           <div className="mt-1 flex items-center gap-2 rounded-xl border-2 border-white bg-slate-900/88 px-3.5 py-1 text-sm font-black text-white shadow-lg">
             <span
-              className="h-4 w-4 rounded-sm border border-white"
+              className="flex h-5 w-5 items-center justify-center rounded-sm border border-white text-xs font-black leading-none text-white"
               style={{ backgroundColor: hud.safeColorHex }}
-            />
+            >
+              {hud.safeColorMark ?? ''}
+            </span>
             <span>セーフ: {hud.safeColorLabel}</span>
             {hud.safeColorCountdown !== undefined && (
               <span className="font-mono-num text-amber-300">
@@ -119,7 +121,7 @@ export function GameHud({
         )}
       </div>
 
-      {/* CENTER-TOP STAGE BANNER (Preview / GO! / All Finished Countdown) */}
+      {/* CENTER-TOP STAGE BANNER (Preview / All Finished Countdown) */}
       {hud.bannerText && (
         <div
           className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
@@ -128,6 +130,27 @@ export function GameHud({
         >
           <div className="rounded-3xl border-4 border-white bg-slate-900/86 px-7 py-2.5 text-center text-2xl sm:text-3xl font-black tracking-wide text-amber-300 shadow-2xl whitespace-nowrap">
             {hud.bannerText}
+          </div>
+        </div>
+      )}
+
+      {/* GIANT CENTERED 3-2-1-GO COUNTDOWN */}
+      {hud.countdownLabel && (
+        <div
+          data-testid="countdown-overlay"
+          className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center"
+        >
+          <div
+            key={hud.countdownLabel}
+            className={`animate-cr-pop rounded-full border-8 border-white px-12 py-6 font-mono-num text-7xl sm:text-8xl font-black tracking-tight shadow-2xl ${
+              hud.countdownLabel === 'GO!'
+                ? 'bg-emerald-500 text-white'
+                : hud.countdownLabel === '1'
+                  ? 'bg-red-500 text-white'
+                  : 'bg-slate-900/90 text-amber-300'
+            }`}
+          >
+            {hud.countdownLabel}
           </div>
         </div>
       )}

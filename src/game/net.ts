@@ -351,6 +351,25 @@ export class PeerRoomManager {
     }
   }
 
+  public sendKickNotice(peerId: string, reason: string): void {
+    if (!this.isHost) return;
+    const conn = this.connections.get(peerId);
+    if (conn && conn.open) {
+      try {
+        conn.send({ type: 'kick_notice', reason });
+        window.setTimeout(() => {
+          try {
+            conn.close();
+          } catch {
+            // ignore
+          }
+        }, 120);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   public getConnectedCount(): number {
     return this.connections.size;
   }

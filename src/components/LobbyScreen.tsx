@@ -12,7 +12,7 @@ import {
   PlayerInfo,
   RuleMode,
 } from '../types/game';
-import { MAX_PLAYERS_HARD_LIMIT, validateHostCounts } from '../game/rules';
+import { MAX_HUMAN_PLAYERS, MAX_PLAYERS_HARD_LIMIT, validateHostCounts } from '../game/rules';
 
 interface LobbyScreenProps {
   isSolo: boolean;
@@ -195,7 +195,7 @@ export function LobbyScreen({
           {/* Max Players (free numeric input + slider) */}
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
             <div className="flex items-center justify-between text-xs font-bold">
-              <label htmlFor="host-max-players">人数制限（最大 {MAX_PLAYERS_HARD_LIMIT}人）</label>
+              <label htmlFor="host-max-players">合計上限（最大 {MAX_PLAYERS_HARD_LIMIT}人）</label>
               <div className="flex items-center gap-1">
                 <input
                   id="host-max-players"
@@ -249,9 +249,11 @@ export function LobbyScreen({
               className="cr-slider w-full"
             />
             <div className="flex items-center justify-between text-[10px] font-bold text-slate-500">
-              <span>人間 {humanCount}人 ＋ CPU {hostSettings.cpuCount}体</span>
-              {hostSettings.maxPlayers >= 20 && (
-                <span className="text-amber-600">20人以上で大混戦！</span>
+              <span>人間 {humanCount}/{MAX_HUMAN_PLAYERS}人 ＋ CPU {hostSettings.cpuCount}体</span>
+              {validation.totalCount >= 21 ? (
+                <span className="text-amber-600">大人数コース拡張！</span>
+              ) : (
+                <span className="text-sky-600">標準・コンパクト</span>
               )}
             </div>
           </div>

@@ -4,6 +4,8 @@ import {
   COLOR_FLOOR_PALETTE,
   ControlSettings,
   CPU_PERSONALITY_META,
+  CpuPersonality,
+  CpuStrategyHint,
   Difficulty,
   EMOTE_CATALOG,
   EmoteId,
@@ -26,6 +28,7 @@ import {
 } from './courses';
 import { createContactShadowTexture } from './textures';
 import {
+  computeCourseScaleProfile,
   computePhysicsSubsteps,
   getClassroomSeatTransform,
   isInsideGoalGate,
@@ -83,6 +86,8 @@ interface ActorRuntime {
   aiRepathTimer: number;
   aiJumpCooldown: number;
   aiWallBounceDir: number;
+  postGoalTargetX?: number;
+  postGoalTargetZ?: number;
 }
 
 interface ParticleSlot {
@@ -172,12 +177,17 @@ export class CampusRumbleEngine {
   private elapsedMatch = 0;
   private elapsedVisual = 0;
   private roundEndedFlag = false;
-  private previewPhase: 'preview' | 'go' | 'active' = 'active';
+  private previewPhase: 'preview' | 'countdown' | 'go' | 'active' = 'active';
   private previewTimer = 0;
-  private previewDuration = 3.2;
+  private previewDuration = 2.2;
+  private countdownTimer = 0;
+  private countdownLastInt = 0;
+  private countdownLabel: '3' | '2' | '1' | 'GO!' | null = null;
   private goBannerTimer = 0;
+  private finishedOrderCounter = 0;
   private allFinishedTimer: number | null = null;
   private bannerText: string | null = null;
+  private cpuStrategies: Partial<Record<CpuPersonality, CpuStrategyHint>> = {};
 
   // Color floor state
   private safeColorIdx = 0;
@@ -441,6 +451,10 @@ export class CampusRumbleEngine {
     this.spectateIdx++;
   }
 
+  public applyCpuStrategies(hints: Partial<Record<CpuPersonality, CpuStrategyHint>>): void {
+    this.cpuStrategies = { ...this.cpuStrategies, ...hints };
+  }
+
   private clearModeGroups(): void {
     if (this.titleGroup) {
       this.scene.remove(this.titleGroup);
@@ -578,8 +592,10 @@ export class CampusRumbleEngine {
     this.clearActors();
     this.applySkyEnvironment(this.skyEnv);
 
-    this.course = buildMinigameCourse(opts.minigameId, opts.seed, this.anisotropy);
+    this.course = buildMinigameCourse(opts.minigameId, opts.seed, this.anisotropy, opts.players.length);
     this.scene.add(this.course.group);
+    this.cpuStrategies = {};
+    this.finishedOrderCounter = 0;
 
     this.keys.clear();
     this.jumpHeld = false;
@@ -589,7 +605,7 @@ export class CampusRumbleEngine {
     this.camPitch = 0.36;
     this.camDist =
       opts.minigameId === 'color_floor'
-        ? 16.5
+        ? 18.0
         : opts.minigameId === 'jump_rope'
           ? 14
           : opts.minigameId === 'door_dash'
@@ -597,7 +613,7 @@ export class CampusRumbleEngine {
             : 11.2;
 
     const sorted = [...opts.players].sort((a, b) => a.joinOrder - b.joinOrder);
-    const tailCount = Math.max(1, Math.min(3, Math.ceil(sorted.length / 3)));
+    const tailCount = computeCourseScaleProfile(opts.players.length).tailInitialCount;
 
     sorted.forEach((info, idx) => {
       const sp = this.course!.spawnPoints[idx % this.course!.spawnPoints.length];
@@ -617,20 +633,26 @@ export class CampusRumbleEngine {
       this.actors.set(info.id, actor);
     });
 
-    // Pre-round stadium preview flyover
+    // Mandatory pre-round sequence: optional preview flyover -> 3-2-1 countdown -> GO! -> active
     const hasPreview = Boolean(this.course.previewWaypoints && this.course.previewWaypoints.length > 0);
     if (hasPreview) {
       this.previewPhase = 'preview';
-      this.previewDuration = def.category === 'race' ? 3.2 : 2.2;
+      this.previewDuration = def.category === 'race' ? 2.4 : 1.9;
       this.previewTimer = this.previewDuration;
+      this.countdownTimer = 0;
+      this.countdownLastInt = 0;
+      this.countdownLabel = null;
       this.goBannerTimer = 0;
       this.bannerText = 'コース紹介';
       const firstWp = this.course.previewWaypoints![0];
       this.camera.position.set(...firstWp.pos);
       this.camera.lookAt(...firstWp.lookAt);
     } else {
-      this.previewPhase = 'active';
+      this.previewPhase = 'countdown';
       this.previewTimer = 0;
+      this.countdownTimer = 3.0;
+      this.countdownLastInt = 3;
+      this.countdownLabel = '3';
       this.goBannerTimer = 0;
       this.bannerText = null;
       const me = this.actors.get(this.localPlayerId);
@@ -638,6 +660,7 @@ export class CampusRumbleEngine {
         this.camera.position.set(me.x, me.y + 6.5, me.z + this.camDist);
         this.camera.lookAt(me.x, me.y + 1.4, me.z - 6);
       }
+      this.sound.playCountdownTick(false);
     }
     const me = this.actors.get(this.localPlayerId);
 
@@ -851,13 +874,14 @@ export class CampusRumbleEngine {
       return;
     }
 
-    if (code === b.jump && !this.keys.has(code) && this.previewPhase !== 'preview') {
+    const isPreGo = this.previewPhase === 'preview' || this.previewPhase === 'countdown';
+    if (code === b.jump && !this.keys.has(code) && !isPreGo) {
       const me = this.actors.get(this.localPlayerId);
       if (me) me.jumpBufferTimer = 0.13;
       this.jumpHeld = true;
     }
 
-    if (code === b.dive && !this.keys.has(code) && this.mode === 'playing' && this.previewPhase !== 'preview') {
+    if (code === b.dive && !this.keys.has(code) && this.mode === 'playing' && !isPreGo) {
       const me = this.actors.get(this.localPlayerId);
       // Dive (Shift) can only trigger while airborne!
       if (me && !me.grounded && !me.diving && me.stunTimer <= 0) this.performDive(me);
@@ -985,7 +1009,7 @@ export class CampusRumbleEngine {
     this.elapsedVisual += dt;
     const def = MINIGAMES.find((m) => m.id === this.currentMinigameId) ?? MINIGAMES[0];
 
-    // Pre-round stadium preview flyover (blocks inputs & pauses round timer)
+    // Pre-round sequence: preview flyover -> mandatory 3-2-1 countdown -> GO! -> active
     if (this.previewPhase === 'preview') {
       this.previewTimer -= dt;
       this.stepHazards(dt);
@@ -1006,15 +1030,70 @@ export class CampusRumbleEngine {
       this.updatePreviewCamera();
 
       if (this.previewTimer <= 0) {
+        this.previewPhase = 'countdown';
+        this.countdownTimer = 3.0;
+        this.countdownLastInt = 3;
+        this.countdownLabel = '3';
+        this.bannerText = null;
+        this.keys.clear();
+        this.touch.jumpQueued = false;
+        this.touch.diveQueued = false;
+        const me = this.actors.get(this.localPlayerId);
+        if (me) {
+          this.camera.position.set(me.x, me.y + 6.5, me.z + this.camDist);
+          this.camera.lookAt(me.x, me.y + 1.4, me.z - 6);
+        }
+        this.sound.playCountdownTick(false);
+        this.emitHud();
+      }
+
+      this.hudEmitAccum += dt;
+      if (this.hudEmitAccum >= 0.08) {
+        this.hudEmitAccum = 0;
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (this.previewPhase === 'countdown') {
+      this.countdownTimer -= dt;
+      this.stepHazards(dt);
+      this.actors.forEach((a) => {
+        animateStudentRig(a.rig, dt, {
+          speed: 0,
+          grounded: true,
+          diving: false,
+          grabbing: false,
+          seated: false,
+          hasTail: a.hasTail,
+          emote: a.emote,
+          elapsed,
+          walkPhase: 0,
+          squashY: 1,
+        });
+      });
+      this.updateGameplayCamera(dt);
+
+      const remainInt = Math.ceil(this.countdownTimer);
+      if (remainInt >= 1 && remainInt <= 3 && remainInt !== this.countdownLastInt) {
+        this.countdownLastInt = remainInt;
+        this.countdownLabel = String(remainInt) as '3' | '2' | '1';
+        this.sound.playCountdownTick(false);
+        this.emitHud();
+      }
+
+      if (this.countdownTimer <= 0) {
         this.previewPhase = 'go';
         this.goBannerTimer = 0.85;
-        this.bannerText = 'GO!';
+        this.countdownLabel = 'GO!';
+        this.bannerText = null;
         this.elapsedMatch = 0;
         this.chimeInputRecorded = false;
         this.keys.clear();
         this.touch.jumpQueued = false;
         this.touch.diveQueued = false;
         this.sound.playSchoolChime();
+        this.emitHud();
       }
 
       this.hudEmitAccum += dt;
@@ -1029,6 +1108,7 @@ export class CampusRumbleEngine {
       this.goBannerTimer -= dt;
       if (this.goBannerTimer <= 0) {
         this.previewPhase = 'active';
+        this.countdownLabel = null;
         if (this.allFinishedTimer === null) this.bannerText = null;
       }
     }
@@ -1313,7 +1393,9 @@ export class CampusRumbleEngine {
       this.colorWasSafeWhenDropped = false;
       this.colorEnteredWithinLastSec = false;
       if (this.isAuthority) {
-        this.safeColorIdx = (this.safeColorIdx + 1 + Math.floor(Math.random() * 3)) % COLOR_FLOOR_PALETTE.length;
+        const activeColors = this.course.colorCount ?? COLOR_FLOOR_PALETTE.length;
+        const step = 1 + Math.floor(Math.random() * Math.max(1, activeColors - 1));
+        this.safeColorIdx = (this.safeColorIdx + step) % activeColors;
       }
       for (const p of this.course.platforms) {
         if (!p.isColorTile || !p.mesh) continue;
@@ -1398,38 +1480,45 @@ export class CampusRumbleEngine {
     let wantsDive = false;
     let wantsGrab = false;
 
-    if (isLocal) {
-      if (actor.finished && this.hostSettings.goalBehavior === 'spectate') {
+    if (actor.finished && category === 'race' && actor.postGoalTargetX !== undefined && actor.postGoalTargetZ !== undefined) {
+      // Auto-jog finished players into the safe area behind the goal arch so they never block runners
+      const gx = actor.postGoalTargetX - actor.x;
+      const gz = actor.postGoalTargetZ - actor.z;
+      const gd = Math.hypot(gx, gz);
+      if (gd > 0.35) {
+        moveX = (gx / gd) * 0.72;
+        moveZ = (gz / gd) * 0.72;
+      } else {
         moveX = 0;
         moveZ = 0;
-      } else {
-        const b = this.controls.bindings;
-        let inX = 0;
-        let inZ = 0;
-        if (this.keys.has(b.forward) || this.keys.has('ArrowUp')) inZ -= 1;
-        if (this.keys.has(b.backward) || this.keys.has('ArrowDown')) inZ += 1;
-        if (this.keys.has(b.left) || this.keys.has('ArrowLeft')) inX -= 1;
-        if (this.keys.has(b.right) || this.keys.has('ArrowRight')) inX += 1;
-
-        if (Math.abs(this.touch.moveX) > 0.08 || Math.abs(this.touch.moveZ) > 0.08) {
-          inX = this.touch.moveX;
-          inZ = this.touch.moveZ;
-        }
-        // Camera-relative horizontal movement
-        const sinY = Math.sin(this.camYaw);
-        const cosY = Math.cos(this.camYaw);
-        moveX = inX * cosY + inZ * sinY;
-        moveZ = -inX * sinY + inZ * cosY;
-        if (this.touch.jumpQueued) {
-          actor.jumpBufferTimer = 0.13;
-          this.touch.jumpQueued = false;
-        }
-        if (this.touch.diveQueued) {
-          wantsDive = true;
-          this.touch.diveQueued = false;
-        }
-        wantsGrab = this.keys.has(b.grab) || this.keys.has('ControlRight') || this.touch.grabbing;
       }
+    } else if (isLocal) {
+      const b = this.controls.bindings;
+      let inX = 0;
+      let inZ = 0;
+      if (this.keys.has(b.forward) || this.keys.has('ArrowUp')) inZ -= 1;
+      if (this.keys.has(b.backward) || this.keys.has('ArrowDown')) inZ += 1;
+      if (this.keys.has(b.left) || this.keys.has('ArrowLeft')) inX -= 1;
+      if (this.keys.has(b.right) || this.keys.has('ArrowRight')) inX += 1;
+
+      if (Math.abs(this.touch.moveX) > 0.08 || Math.abs(this.touch.moveZ) > 0.08) {
+        inX = this.touch.moveX;
+        inZ = this.touch.moveZ;
+      }
+      // Camera-relative horizontal movement
+      const sinY = Math.sin(this.camYaw);
+      const cosY = Math.cos(this.camYaw);
+      moveX = inX * cosY + inZ * sinY;
+      moveZ = -inX * sinY + inZ * cosY;
+      if (this.touch.jumpQueued) {
+        actor.jumpBufferTimer = 0.13;
+        this.touch.jumpQueued = false;
+      }
+      if (this.touch.diveQueued) {
+        wantsDive = true;
+        this.touch.diveQueued = false;
+      }
+      wantsGrab = this.keys.has(b.grab) || this.keys.has('ControlRight') || this.touch.grabbing;
     } else {
       // Autonomous CPU AI
       const ai = this.computeCpuInput(actor, dt);
@@ -1504,10 +1593,11 @@ export class CampusRumbleEngine {
       moveZ /= len;
     }
 
-    const personalityMult =
-      actor.info.isCpu && actor.info.cpuPersonality
-        ? CPU_PERSONALITY_META[actor.info.cpuPersonality].speedMult
-        : 1.0;
+    const cpuPers = actor.info.isCpu ? actor.info.cpuPersonality : undefined;
+    const strategyBonus = cpuPers ? (this.cpuStrategies[cpuPers]?.speedBonus ?? 0) : 0;
+    const personalityMult = cpuPers
+      ? CPU_PERSONALITY_META[cpuPers].speedMult + strategyBonus
+      : 1.0;
     const baseSpeed = actor.info.isCpu
       ? this.getCpuSpeedMultiplier() * 7.6 * personalityMult
       : 8.2;
@@ -1866,11 +1956,20 @@ export class CampusRumbleEngine {
         const passedGate = this.course.goalGate
           ? isInsideGoalGate(actor.x, actor.y, actor.z, this.course.goalGate)
           : false;
-        if (passedGate) {
+        if (passedGate && this.course.goalGate) {
           actor.finished = true;
           actor.finishTime = this.elapsedMatch;
           actor.emote = 'cheer';
           actor.emoteTimer = 3.0;
+          // Assign a fanned-out safe zone coordinate behind the goal gate so runners are never blocked
+          const slot = this.finishedOrderCounter++;
+          const g = this.course.goalGate;
+          const span = Math.max(2.0, g.halfW - 1.1);
+          const col = slot % 7;
+          const row = Math.floor(slot / 7);
+          const t = ((col + 0.5) / 7) * 2 - 1;
+          actor.postGoalTargetX = g.centerX + t * span;
+          actor.postGoalTargetZ = Math.max(this.course.boundsZMin + 1.0, g.lineZ - 4.2 - (row % 3) * 1.9);
           this.spawnBurst(actor.x, actor.y + 1.4, actor.z, 0xfacc15, 18);
           if (isLocal) this.sound.playGoal();
         }
@@ -1941,19 +2040,25 @@ export class CampusRumbleEngine {
     let dive = false;
     let grab = false;
 
-    const personality = actor.info.cpuPersonality ?? 'lucky';
+    const personality = actor.info.cpuPersonality ?? 'clumsy';
     const meta = CPU_PERSONALITY_META[personality];
-    const detectDist = meta.hazardDetectDist;
+    const hint = this.cpuStrategies[personality];
+    const intelligence = THREE.MathUtils.clamp(meta.intelligence + (hint?.intelligenceDelta ?? 0), 0.1, 1.0);
+    const aggression = THREE.MathUtils.clamp(meta.aggression + (hint?.aggressionDelta ?? 0), 0.05, 1.0);
+    const jumpBias = THREE.MathUtils.clamp(meta.jumpBias + (hint?.jumpBiasDelta ?? 0), 0.1, 1.0);
+    const detectDist = meta.hazardDetectDist + (intelligence - 0.5) * 1.1;
 
     if (this.currentMinigameId === 'giant_ball' || this.currentMinigameId === 'spinner_corridor' || this.currentMinigameId === 'door_dash') {
       if (actor.finished) return { moveX: 0, moveZ: 0, jump: false, dive: false, grab: false };
       if (actor.aiRepathTimer <= 0) {
         actor.aiRepathTimer =
-          personality === 'sprinter' ? 0.45 + Math.random() * 0.35 : 0.72 + Math.random() * 0.55;
+          personality === 'rascal' || hint?.tactic === 'rush'
+            ? 0.42 + Math.random() * 0.3
+            : 0.65 + (1 - intelligence) * 0.45 + Math.random() * 0.25;
 
         // Follower trails behind the closest runner slightly ahead!
         const leader =
-          personality === 'follower'
+          personality === 'follower' || hint?.tactic === 'follow'
             ? [...this.actors.values()]
                 .filter((o) => o.info.id !== actor.info.id && !o.eliminated && o.z < actor.z - 1.5 && o.z > actor.z - 16)
                 .sort((a, b) => a.z - b.z)[0]
@@ -1967,22 +2072,24 @@ export class CampusRumbleEngine {
             .filter((h) => h.kind === 'door' && h.z < actor.z + 0.8 && !actor.aiKnownBadDoors.has(h.doorIdx ?? -1))
             .sort((a, b) => Math.hypot(a.x - actor.x, a.z - actor.z) - Math.hypot(b.x - actor.x, b.z - actor.z));
 
-          // Careful CPUs prefer already-broken real doors; others pick from nearest options
+          // Smart (honor) CPUs prefer already-broken real doors; others pick from nearest options
           const brokenAhead = allAhead.filter((h) => h.broken);
           const candidates =
-            personality === 'careful' && brokenAhead.length > 0
+            intelligence > 0.72 && brokenAhead.length > 0
               ? brokenAhead
-              : allAhead.slice(0, personality === 'sprinter' ? 2 : 4);
+              : allAhead.slice(0, personality === 'rascal' ? 2 : 4);
           const target = candidates[Math.floor(Math.random() * Math.max(1, candidates.length))];
           if (target) {
             actor.aiTargetX = target.x + (target.axis === 'z' ? -actor.aiWallBounceDir * 1.8 : 0);
             actor.aiTargetZ = target.z - (target.axis === 'z' ? 0.4 : 3.2);
           } else {
-            actor.aiTargetX = (Math.random() - 0.5) * 16;
+            actor.aiTargetX = (Math.random() - 0.5) * (this.course.boundsX * 1.4);
             actor.aiTargetZ = this.course.finishZ;
           }
         } else {
-          const spread = personality === 'trickster' || personality === 'lucky' ? 12.5 : 8.5;
+          const spread = personality === 'trickster' || personality === 'clumsy' || hint?.tactic === 'flank'
+            ? this.course.boundsX * 1.35
+            : this.course.boundsX * 0.9;
           actor.aiTargetX = (Math.random() - 0.5) * spread;
           actor.aiTargetZ = this.course.finishZ;
         }
@@ -1990,28 +2097,28 @@ export class CampusRumbleEngine {
       // Personality-driven jump / mid-air dive habits
       for (const h of this.course.hazards) {
         if ((h.kind === 'spinner' || h.kind === 'giant_ball') && Math.hypot(h.x - actor.x, h.z - actor.z) < detectDist && actor.aiJumpCooldown <= 0) {
-          jump = true;
-          actor.aiJumpCooldown = personality === 'careful' ? 0.72 : 0.95;
+          jump = Math.random() < 0.65 + intelligence * 0.35;
+          actor.aiJumpCooldown = personality === 'honor' ? 0.68 : 0.92;
         }
       }
-      if (personality === 'jumper' && actor.aiJumpCooldown <= 0 && Math.random() < 0.08) {
+      if (actor.aiJumpCooldown <= 0 && Math.random() < jumpBias * 0.085) {
         jump = true;
-        actor.aiJumpCooldown = 1.1;
+        actor.aiJumpCooldown = 1.05;
       }
-      if (personality === 'jumper' && !actor.grounded && !actor.diving && actor.vy < 1.2 && Math.random() < 0.06) {
+      if (!actor.grounded && !actor.diving && actor.vy < 1.2 && Math.random() < jumpBias * 0.068) {
         dive = true;
       }
-      if (personality === 'trickster') {
+      if (aggression > 0.65) {
         const rival = [...this.actors.values()].find(
-          (o) => o.info.id !== actor.info.id && !o.eliminated && Math.hypot(o.x - actor.x, o.z - actor.z) < 2.0
+          (o) => o.info.id !== actor.info.id && !o.eliminated && !o.finished && Math.hypot(o.x - actor.x, o.z - actor.z) < 2.1
         );
-        if (rival && Math.random() < 0.25) grab = true;
+        if (rival && Math.random() < aggression * 0.32) grab = true;
       }
     } else if (this.currentMinigameId === 'jump_rope') {
       if (actor.aiRepathTimer <= 0) {
-        actor.aiRepathTimer = personality === 'lucky' ? 1.8 : 1.3;
+        actor.aiRepathTimer = personality === 'clumsy' ? 1.8 : 1.25;
         const a = Math.random() * Math.PI * 2;
-        const rad = personality === 'careful' ? 6.0 : personality === 'trickster' ? 8.2 : 7.2;
+        const rad = personality === 'honor' ? 6.0 : personality === 'trickster' ? 8.2 : 7.2;
         actor.aiTargetX = Math.cos(a) * rad;
         actor.aiTargetZ = Math.sin(a) * rad;
       }
@@ -2021,15 +2128,15 @@ export class CampusRumbleEngine {
         const cosA = Math.cos(-ang);
         const sinA = Math.sin(-ang);
         const localZ = actor.x * sinA + actor.z * cosA;
-        const jumpWindow = personality === 'careful' ? 2.65 : personality === 'sprinter' ? 1.95 : 2.25;
+        const jumpWindow = 1.85 + intelligence * 0.85;
         if (Math.abs(localZ) < jumpWindow && actor.aiJumpCooldown <= 0) {
           jump = true;
-          actor.aiJumpCooldown = personality === 'jumper' ? 0.52 : 0.65;
+          actor.aiJumpCooldown = personality === 'athlete' ? 0.5 : 0.64;
         }
       }
     } else if (this.currentMinigameId === 'vanishing_floor') {
       if (actor.aiRepathTimer <= 0) {
-        actor.aiRepathTimer = personality === 'careful' ? 0.35 : 0.48;
+        actor.aiRepathTimer = 0.28 + (1 - intelligence) * 0.28;
         const safe = this.course.platforms.filter(
           (p) => p.isVanishing && p.vanishState === 'solid' && Math.abs(p.y - actor.y) < 1.5
         );
@@ -2039,20 +2146,20 @@ export class CampusRumbleEngine {
             const db = Math.hypot((b.minX + b.maxX) / 2 - actor.x, (b.minZ + b.maxZ) / 2 - actor.z);
             return da - db;
           });
-          const pickRange = personality === 'careful' ? 2 : personality === 'lucky' ? 5 : 3;
+          const pickRange = intelligence > 0.78 ? 2 : intelligence < 0.45 ? 5 : 3;
           const pick = safe[Math.floor(Math.random() * Math.min(pickRange, safe.length))];
           actor.aiTargetX = (pick.minX + pick.maxX) / 2;
           actor.aiTargetZ = (pick.minZ + pick.maxZ) / 2;
         }
       }
-      const leapDist = personality === 'jumper' ? 2.6 : 3.6;
+      const leapDist = personality === 'athlete' ? 2.5 : 3.5;
       if (Math.hypot(actor.aiTargetX - actor.x, actor.aiTargetZ - actor.z) > leapDist && actor.aiJumpCooldown <= 0) {
         jump = true;
-        actor.aiJumpCooldown = personality === 'jumper' ? 0.62 : 0.85;
+        actor.aiJumpCooldown = personality === 'athlete' ? 0.6 : 0.82;
       }
     } else if (this.currentMinigameId === 'color_floor') {
       if (actor.aiRepathTimer <= 0) {
-        actor.aiRepathTimer = personality === 'sprinter' ? 0.28 : 0.42;
+        actor.aiRepathTimer = 0.22 + (1 - intelligence) * 0.36;
         const safe = this.course.platforms.filter((p) => p.isColorTile && p.colorIdx === this.safeColorIdx);
         if (safe.length > 0) {
           safe.sort((a, b) => {
@@ -2060,46 +2167,56 @@ export class CampusRumbleEngine {
             const db = Math.hypot((b.minX + b.maxX) / 2 - actor.x, (b.minZ + b.maxZ) / 2 - actor.z);
             return da - db;
           });
-          const pickIdx = personality === 'lucky' && safe.length > 2 ? Math.floor(Math.random() * 2) : 0;
+          const pickIdx = intelligence < 0.48 && safe.length > 2 ? Math.floor(Math.random() * 2) : 0;
           const p = safe[pickIdx];
           actor.aiTargetX = (p.minX + p.maxX) / 2;
           actor.aiTargetZ = (p.minZ + p.maxZ) / 2;
         }
       }
-      if (personality === 'jumper' && Math.hypot(actor.aiTargetX - actor.x, actor.aiTargetZ - actor.z) > 4.2 && actor.aiJumpCooldown <= 0) {
+      if (jumpBias > 0.62 && Math.hypot(actor.aiTargetX - actor.x, actor.aiTargetZ - actor.z) > 4.2 && actor.aiJumpCooldown <= 0) {
         jump = true;
-        actor.aiJumpCooldown = 1.0;
+        actor.aiJumpCooldown = 0.95;
       }
     } else if (this.currentMinigameId === 'tail_tag') {
+      const bound = Math.max(12, this.course.boundsX - 1.6);
       const others = [...this.actors.values()].filter((o) => o.info.id !== actor.info.id && !o.eliminated);
       if (actor.hasTail) {
         const pursuer = others.sort((a, b) => Math.hypot(a.x - actor.x, a.z - actor.z) - Math.hypot(b.x - actor.x, b.z - actor.z))[0];
         if (pursuer) {
-          const fleeAngle = personality === 'trickster' ? 0.55 : personality === 'lucky' ? -0.4 : 0;
+          const fleeAngle =
+            personality === 'trickster' || hint?.tactic === 'flank'
+              ? 0.6
+              : personality === 'clumsy'
+                ? -0.45
+                : intelligence > 0.78
+                  ? 0.35
+                  : 0;
           const fx = actor.x - pursuer.x;
           const fz = actor.z - pursuer.z;
           const rx = fx * Math.cos(fleeAngle) - fz * Math.sin(fleeAngle);
           const rz = fx * Math.sin(fleeAngle) + fz * Math.cos(fleeAngle);
-          actor.aiTargetX = THREE.MathUtils.clamp(actor.x + rx * 2, -13, 13);
-          actor.aiTargetZ = THREE.MathUtils.clamp(actor.z + rz * 2, -13, 13);
+          actor.aiTargetX = THREE.MathUtils.clamp(actor.x + rx * 2, -bound, bound);
+          actor.aiTargetZ = THREE.MathUtils.clamp(actor.z + rz * 2, -bound, bound);
         }
-        if (personality === 'jumper' && actor.aiJumpCooldown <= 0 && Math.random() < 0.05) {
+        if (actor.aiJumpCooldown <= 0 && Math.random() < jumpBias * 0.06) {
           jump = true;
-          actor.aiJumpCooldown = 1.25;
+          actor.aiJumpCooldown = 1.15;
         }
       } else {
         const targets = others.filter((o) => o.hasTail);
         const prey = targets.sort((a, b) => Math.hypot(a.x - actor.x, a.z - actor.z) - Math.hypot(b.x - actor.x, b.z - actor.z))[0];
         if (prey) {
-          actor.aiTargetX = prey.x;
-          actor.aiTargetZ = prey.z;
+          // Higher-intelligence CPUs slightly lead the target
+          const lead = intelligence * 0.28;
+          actor.aiTargetX = THREE.MathUtils.clamp(prey.x + prey.vx * lead, -bound, bound);
+          actor.aiTargetZ = THREE.MathUtils.clamp(prey.z + prey.vz * lead, -bound, bound);
           const d = Math.hypot(prey.x - actor.x, prey.z - actor.z);
-          const grabDist = personality === 'trickster' ? 2.55 : 2.15;
+          const grabDist = 2.0 + aggression * 0.7;
           if (d < grabDist) grab = true;
-          if (d > 2.2 && d < (personality === 'sprinter' ? 4.2 : 3.6) && actor.aiJumpCooldown <= 0) {
+          if (d > 2.2 && d < (3.4 + aggression * 1.1) && actor.aiJumpCooldown <= 0) {
             if (!actor.grounded) dive = true;
             else jump = true;
-            actor.aiJumpCooldown = personality === 'trickster' ? 1.25 : 1.6;
+            actor.aiJumpCooldown = 1.75 - aggression * 0.55;
           }
         }
       }
@@ -2118,6 +2235,8 @@ export class CampusRumbleEngine {
       for (let j = i + 1; j < list.length; j++) {
         const a = list[i];
         const b = list[j];
+        // Finished players become ghosts to still-running players so they never block the goal line
+        if (a.finished || b.finished) continue;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dy = Math.abs(b.y - a.y);
@@ -2337,6 +2456,7 @@ export class CampusRumbleEngine {
       myTailTime: me?.tailTime ?? 0,
       safeColorLabel: this.currentMinigameId === 'color_floor' ? safeSwatch.label : undefined,
       safeColorHex: this.currentMinigameId === 'color_floor' ? safeSwatch.hex : undefined,
+      safeColorMark: this.currentMinigameId === 'color_floor' ? safeSwatch.mark : undefined,
       safeColorCountdown: this.currentMinigameId === 'color_floor' ? Math.max(0, this.colorPhaseTimer) : undefined,
       roundNumber: this.roundNumber,
       totalRounds: this.totalRounds,
@@ -2347,6 +2467,7 @@ export class CampusRumbleEngine {
       isSpectating,
       spectateTargetName: specTarget?.info.name,
       bannerText: this.bannerText,
+      countdownLabel: this.countdownLabel,
       roundPlayers: all.map((a) => ({
         id: a.info.id,
         name: a.info.name,

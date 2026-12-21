@@ -7,6 +7,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Award, DoorOpen, Play, PlusCircle, Settings, ArrowLeft } from 'lucide-react';
 import {
   ChatMessage,
+  CPU_PERSONALITY_LIST,
+  CpuPersonality,
+  CpuStrategyHint,
   DEFAULT_HOST_SETTINGS,
   EMOTE_CATALOG,
   EmoteId,
@@ -26,6 +29,7 @@ import {
   detectTouchDevice,
   isValidRoomCode,
   loadUserSettings,
+  MAX_HUMAN_PLAYERS,
   normalizeRoomCode,
   pickNextMinigame,
   saveUserSettings,
@@ -320,6 +324,40 @@ export default function App() {
       localPlayerId: myId,
       isAuthority: isAuth,
     });
+
+    // Low-frequency non-blocking Gemini CPU strategy fetch (authority only, silent fallback to local presets)
+    const hasCpu = roster.some((p) => p.isCpu);
+    if (isAuth && hasCpu && navigator.onLine) {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+      fetch('/api/cpu-strategy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          minigameId,
+          totalPlayers: roster.length,
+          difficulty: hs.cpuDifficulty,
+          roundNumber: roundNum,
+          archetypes: CPU_PERSONALITY_LIST,
+        }),
+      })
+        .then(async (res) => {
+          if (!res.ok) return null;
+          return (await res.json()) as { strategies?: Partial<Record<CpuPersonality, CpuStrategyHint>> };
+        })
+        .then((data) => {
+          if (data?.strategies) {
+            engineRef.current?.applyCpuStrategies(data.strategies);
+          }
+        })
+        .catch(() => {
+          // Graceful local personality preset fallback
+        })
+        .finally(() => {
+          window.clearTimeout(timeoutId);
+        });
+    }
   };
 
   const evaluateRoundAchievements = (
@@ -474,7 +512,14 @@ export default function App() {
           setPlayers((prev) => {
             if (prev.some((p) => p.id === msg.player.id)) return prev;
             const humans = prev.filter((p) => !p.isCpu);
-            if (humans.length >= st.hostSettings.maxPlayers) return prev;
+            if (humans.length >= MAX_HUMAN_PLAYERS) {
+              net.sendKickNotice(fromPeerId, `人間の参加上限（最大${MAX_HUMAN_PLAYERS}人）に達しています。`);
+              return prev;
+            }
+            if (humans.length >= st.hostSettings.maxPlayers) {
+              net.sendKickNotice(fromPeerId, `ルームの参加上限（${st.hostSettings.maxPlayers}人）に達しています。`);
+              return prev;
+            }
             const maxOrder = humans.reduce((m, p) => Math.max(m, p.joinOrder), -1);
             const joined: PlayerInfo = {
               ...msg.player,
@@ -495,6 +540,11 @@ export default function App() {
             addSystemChat(`${joined.name} が入室しました`);
             return merged;
           });
+        } else if (msg.type === 'kick_notice') {
+          setNetError(msg.reason);
+          net.destroy();
+          setScreen('join');
+          engineRef.current?.enterTitleScene();
         } else if (msg.type === 'chat') {
           setMessages((prev) => [...prev.slice(-40), msg.message]);
           if (st.isHost) net.broadcast(msg);

@@ -3,12 +3,14 @@ import { COLOR_FLOOR_PALETTE, MinigameId } from '../types/game';
 import {
   createChalkboardTexture,
   createCheckerTexture,
+  createColorTileTexture,
   createDoorTexture,
   createGoalBannerTexture,
   createTrackTexture,
   createWoodFloorTexture,
 } from './textures';
 import {
+  computeCourseScaleProfile,
   generateDoorMazeLayout,
   generateNonAdjacentColorGrid,
   getClassroomSeatTransform,
@@ -24,6 +26,8 @@ export interface PlatformBox {
   minZ: number;
   maxZ: number;
   y: number;
+  slopeStartX?: number;
+  slopeEndX?: number;
   slopeStartZ?: number;
   slopeEndZ?: number;
   slopeStartY?: number;
@@ -109,6 +113,7 @@ export interface BuiltCourse {
   boundsZMax: number;
   chalkboardMesh?: THREE.Mesh;
   chalkboardTextures?: THREE.CanvasTexture[];
+  colorCount?: number;
   disposables: Array<{ dispose: () => void }>;
   groundHeightAt: (x: number, z: number, playerY: number) => { y: number; platform: PlatformBox | null };
 }
@@ -794,6 +799,18 @@ function makeStandardGroundHelper(platforms: PlatformBox[]) {
           1
         );
         py = THREE.MathUtils.lerp(p.slopeStartY, p.slopeEndY, t);
+      } else if (
+        p.slopeStartX !== undefined &&
+        p.slopeEndX !== undefined &&
+        p.slopeStartY !== undefined &&
+        p.slopeEndY !== undefined
+      ) {
+        const t = THREE.MathUtils.clamp(
+          (x - p.slopeStartX) / (p.slopeEndX - p.slopeStartX),
+          0,
+          1
+        );
+        py = THREE.MathUtils.lerp(p.slopeStartY, p.slopeEndY, t);
       }
       if (py <= playerY + 1.05 && py > bestY) {
         bestY = py;
@@ -988,7 +1005,13 @@ export function buildClassroomLobby(anisotropy: number): THREE.Group {
   return group;
 }
 
-export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: number): BuiltCourse {
+export function buildMinigameCourse(
+  id: MinigameId,
+  seed: number,
+  anisotropy: number,
+  totalPlayers = 12
+): BuiltCourse {
+  const scale = computeCourseScaleProfile(totalPlayers);
   const group = new THREE.Group();
   const platforms: PlatformBox[] = [];
   const hazards: MovingHazard[] = [];
@@ -1015,6 +1038,7 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
   let boundsZMax = 16;
   let chalkboardMesh: THREE.Mesh | undefined;
   let chalkboardTextures: THREE.CanvasTexture[] | undefined;
+  let colorCount: number | undefined;
 
   const trackTex = createTrackTexture(anisotropy);
   const woodTex = createWoodFloorTexture(anisotropy);
@@ -1033,23 +1057,25 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
   };
 
   if (id === 'giant_ball') {
-    // 1. おっかけ大玉坂 (Compact Fall-Guys-inspired compound: 大玉坂+加速レーン -> 跳び箱＆バンパー＆回転バー -> 本物/偽ドア -> ゴール門)
+    // 1. おっかけ大玉坂 (Scaled by participant count: corridorWidth & ballCount)
+    const cw = scale.corridorWidth; // 16 / 18 / 20
+    const hw = cw / 2;
     trackTex.repeat.set(2, 10);
     const startPlat = new THREE.Mesh(
-      new THREE.BoxGeometry(18, 1.2, 14),
+      new THREE.BoxGeometry(cw + 2, 1.2, 14),
       new THREE.MeshStandardMaterial({ color: 0xffffff, map: trackTex, roughness: 0.8 })
     );
     startPlat.position.set(0, -0.6, 3);
     startPlat.receiveShadow = true;
     group.add(startPlat);
-    platforms.push({ minX: -9, maxX: 9, minZ: -4, maxZ: 10, y: 0 });
+    platforms.push({ minX: -(hw + 1), maxX: hw + 1, minZ: -4, maxZ: 10, y: 0 });
 
     // Zone 1: Compact giant-ball slope (z = -4 .. -42, y = 0 -> 7.5)
     const rampLen = 38;
     const rampRise = 7.5;
     const slopeAngle = Math.atan2(rampRise, rampLen);
     const rampMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(16, 1.4, Math.hypot(rampLen, rampRise)),
+      new THREE.BoxGeometry(cw, 1.4, Math.hypot(rampLen, rampRise)),
       new THREE.MeshStandardMaterial({ color: 0xffffff, map: trackTex, roughness: 0.78 })
     );
     rampMesh.position.set(0, rampRise / 2 - 0.7, -4 - rampLen / 2);
@@ -1057,8 +1083,8 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
     rampMesh.receiveShadow = true;
     group.add(rampMesh);
     platforms.push({
-      minX: -8,
-      maxX: 8,
+      minX: -hw,
+      maxX: hw,
       minZ: -42,
       maxZ: -4,
       y: 0,
@@ -1069,7 +1095,7 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
     });
 
     // Side guardrails along slope
-    [-8.3, 8.3].forEach((rx) => {
+    [-(hw + 0.3), hw + 0.3].forEach((rx) => {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.4, Math.hypot(rampLen, rampRise)), railMat);
       rail.position.set(rx, rampRise / 2 + 0.5, -4 - rampLen / 2);
       rail.rotation.x = slopeAngle;
@@ -1077,20 +1103,22 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
     });
 
     // Risk/reward side speed boost pads along Zone 1
-    addBoostPad(group, boostPads, -5.8, rampRise * (11 / rampLen), -15, 2.4, 5.5, slopeAngle, 14.5);
-    addBoostPad(group, boostPads, 5.8, rampRise * (24 / rampLen), -28, 2.4, 5.5, slopeAngle, 14.5);
+    addBoostPad(group, boostPads, -(hw - 2.2), rampRise * (11 / rampLen), -15, 2.4, 5.5, slopeAngle, 14.5);
+    addBoostPad(group, boostPads, hw - 2.2, rampRise * (24 / rampLen), -28, 2.4, 5.5, slopeAngle, 14.5);
 
-    // Rolling giant sports-festival balls (red & white)
+    // Rolling giant sports-festival balls (scaled by participant count: 5 / 6 / 8)
     const ballGeo = new THREE.SphereGeometry(2.0, 18, 14);
-    for (let i = 0; i < 6; i++) {
+    const ballCount = scale.ballCount;
+    const ballHalfW = hw - 2.4;
+    for (let i = 0; i < ballCount; i++) {
       const isRed = i % 2 === 0;
       const bMesh = new THREE.Mesh(
         ballGeo,
         new THREE.MeshStandardMaterial({ color: isRed ? 0xef4444 : 0xf8fafc, roughness: 0.42 })
       );
       bMesh.castShadow = true;
-      const laneX = -5.2 + ((i * 3.5) % 10.4);
-      const startZ = -40 + i * 6.4;
+      const laneX = -ballHalfW + ((i * 3.7) % (ballHalfW * 2));
+      const startZ = -40 + i * (37 / Math.max(1, ballCount));
       bMesh.position.set(laneX, 2.0, startZ);
       group.add(bMesh);
       hazards.push({
@@ -1107,16 +1135,16 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
         slopeEndZ: -42,
         slopeStartY: 0,
         slopeEndY: rampRise,
-        slopeHalfW: 5.3,
+        slopeHalfW: ballHalfW,
       });
     }
 
-    // Solid hurdle cones along Zone 1 (now with real solid cylinder collision!)
+    // Solid hurdle cones along Zone 1
     const coneGeo = new THREE.ConeGeometry(0.65, 1.5, 10);
     const coneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.55 });
     for (let i = 0; i < 4; i++) {
       const z = -12 - i * 7.8;
-      const cx = i % 2 === 0 ? -3.4 : 3.4;
+      const cx = i % 2 === 0 ? -hw * 0.42 : hw * 0.42;
       const t = (-4 - z) / rampLen;
       const cy = t * rampRise;
       const cone = new THREE.Mesh(coneGeo, coneMat);
@@ -1132,35 +1160,33 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
       });
     }
 
-    // Upper deck: CP1 (-44) + Zone 2 (Vault boxes, bouncy bumpers & opposing spinners, z = -42..-72) + Zone 3 (2 door rows, z = -72..-92)
+    // Upper deck: CP1 (-44) + Zone 2 + Zone 3
     const upperDeck = new THREE.Mesh(
-      new THREE.BoxGeometry(16, 1.4, 50),
+      new THREE.BoxGeometry(cw, 1.4, 50),
       new THREE.MeshStandardMaterial({ color: 0xffffff, map: woodTex, roughness: 0.65 })
     );
     upperDeck.position.set(0, rampRise - 0.7, -67);
     upperDeck.receiveShadow = true;
     group.add(upperDeck);
-    platforms.push({ minX: -8, maxX: 8, minZ: -92, maxZ: -42, y: rampRise });
+    platforms.push({ minX: -hw, maxX: hw, minZ: -92, maxZ: -42, y: rampRise });
 
-    [-8.3, 8.3].forEach((rx) => {
+    [-(hw + 0.3), hw + 0.3].forEach((rx) => {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.4, 50), railMat);
       rail.position.set(rx, rampRise + 0.5, -67);
       group.add(rail);
     });
 
-    addCheckpointStripe(group, -44, rampRise, 15.2);
-    // High-risk/reward vault box shortcuts (with solid side AABBs!)
-    addVaultBox(group, platforms, solidBoxes, -4.1, rampRise, -51, 4.4, 1.25, 2.6);
-    addVaultBox(group, platforms, solidBoxes, 4.1, rampRise, -51, 4.4, 1.25, 2.6);
+    addCheckpointStripe(group, -44, rampRise, cw - 0.8);
+    addVaultBox(group, platforms, solidBoxes, -hw * 0.51, rampRise, -51, 4.4, 1.25, 2.6);
+    addVaultBox(group, platforms, solidBoxes, hw * 0.51, rampRise, -51, 4.4, 1.25, 2.6);
     addBouncyBumper(group, solidCylinders, 0, rampRise, -51, 1.05, 1.9, 13.0);
-    // Two opposing rotating spinner bars (with solid hubs!)
-    addSpinnerBar(group, hazards, solidCylinders, -58, rampRise, 13.6, 0xfacc15, 0.3, 1.95);
+    addSpinnerBar(group, hazards, solidCylinders, -58, rampRise, cw - 2.4, 0xfacc15, 0.3, 1.95);
     addVaultBox(group, platforms, solidBoxes, 0, rampRise, -63.5, 4.8, 1.3, 2.6);
-    addSpinnerBar(group, hazards, solidCylinders, -69, rampRise, 13.6, 0xef4444, 1.4, -2.15);
+    addSpinnerBar(group, hazards, solidCylinders, -69, rampRise, cw - 2.4, 0xef4444, 1.4, -2.15);
 
-    addCheckpointStripe(group, -72, rampRise, 15.2);
+    addCheckpointStripe(group, -72, rampRise, cw - 0.8);
 
-    // Zone 3: 2 rows of classroom sliding doors (solid walls + jambs + headers)
+    // Zone 3: 2 rows of classroom sliding doors (scaled door count!)
     const doorTex = createDoorTexture(anisotropy);
     disposables.push(doorTex);
     const doorWallMat = new THREE.MeshStandardMaterial({ color: 0xf4eee0, roughness: 0.85 });
@@ -1176,24 +1202,23 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
         jambMat: doorJambMat,
         z: dz,
         baseY: rampRise,
-        corridorWidth: 16,
-        doorCount: 4,
+        corridorWidth: cw,
+        doorCount: scale.doorCountMain,
         rng,
         nextDoorIdx: () => nextDoor++,
       });
     });
 
-    // Summit finish deck (strict goalGate at z = -98)
+    // Summit finish deck (strict goalGate at z = -98, spacious apron behind for post-goal auto-jog!)
     const goalPlat = new THREE.Mesh(
-      new THREE.BoxGeometry(18, 1.4, 15),
+      new THREE.BoxGeometry(cw + 2, 1.4, 18),
       new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.65 })
     );
-    goalPlat.position.set(0, rampRise - 0.7, -99.5);
+    goalPlat.position.set(0, rampRise - 0.7, -101);
     goalPlat.receiveShadow = true;
     group.add(goalPlat);
-    platforms.push({ minX: -9, maxX: 9, minZ: -107, maxZ: -92, y: rampRise });
+    platforms.push({ minX: -(hw + 1), maxX: hw + 1, minZ: -110, maxZ: -92, y: rampRise });
 
-    // Grounded campus field underneath entire track
     const lawn = new THREE.Mesh(
       new THREE.PlaneGeometry(240, 240),
       new THREE.MeshStandardMaterial({ color: 0x6ec368, roughness: 0.92 })
@@ -1203,48 +1228,49 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
     lawn.receiveShadow = true;
     group.add(lawn);
 
-    addGoalArch(group, -98, rampRise, 16);
-    addGoalLineTape(group, -98, rampRise, 14.8);
-    addFestiveBunting(group, -16, 18, 7.6);
-    addFestiveBunting(group, -35, 18, 11.2);
-    addFestiveBunting(group, -58, 18, rampRise + 6.2);
-    addFestiveBunting(group, -83, 18, rampRise + 6.2);
-    addSchoolBackdrop(group, -124);
-    addCampusTrees(group, -17, [-10, -28, -48, -68, -88, -104]);
-    addCampusTrees(group, 17, [-10, -28, -48, -68, -88, -104]);
-    fillGridSpawns(6, 5, 0.5, 0.1, 2.3, 1.8);
+    addGoalArch(group, -98, rampRise, cw);
+    addGoalLineTape(group, -98, rampRise, cw - 1.2);
+    addFestiveBunting(group, -16, cw + 2, 7.6);
+    addFestiveBunting(group, -35, cw + 2, 11.2);
+    addFestiveBunting(group, -58, cw + 2, rampRise + 6.2);
+    addFestiveBunting(group, -83, cw + 2, rampRise + 6.2);
+    addSchoolBackdrop(group, -126);
+    addCampusTrees(group, -(hw + 9), [-10, -28, -48, -68, -88, -104]);
+    addCampusTrees(group, hw + 9, [-10, -28, -48, -68, -88, -104]);
+    fillGridSpawns(6, 5, 0.5, 0.1, Math.min(2.8, (cw - 2) / 5.5), 1.8);
     checkpoints.push(
       { z: 2, x: 0, y: 0.2 },
       { z: -44, x: 0, y: rampRise + 0.25 },
       { z: -72, x: 0, y: rampRise + 0.25 }
     );
     finishZ = -98;
-    goalGate = { centerX: 0, halfW: 6.8, baseY: rampRise, height: 6.2, lineZ: -98, depthBehind: 8.5 };
+    goalGate = { centerX: 0, halfW: hw - 1.2, baseY: rampRise, height: 6.2, lineZ: -98, depthBehind: 9.5 };
     previewWaypoints = [
-      { pos: [11, rampRise + 8.5, -109], lookAt: [0, rampRise + 2, -92] },
-      { pos: [-11, rampRise + 9.2, -74], lookAt: [0, rampRise + 1.5, -86] },
-      { pos: [12, rampRise + 8.0, -48], lookAt: [0, rampRise + 1.2, -62] },
-      { pos: [-12, 9.0, -14], lookAt: [0, 4.0, -34] },
+      { pos: [hw + 3, rampRise + 8.5, -109], lookAt: [0, rampRise + 2, -92] },
+      { pos: [-(hw + 3), rampRise + 9.2, -74], lookAt: [0, rampRise + 1.5, -86] },
+      { pos: [hw + 4, rampRise + 8.0, -48], lookAt: [0, rampRise + 1.2, -62] },
+      { pos: [-(hw + 4), 9.0, -14], lookAt: [0, 4.0, -34] },
     ];
-    boundsX = 9.5;
-    boundsZMin = -107;
+    boundsX = hw + 1.5;
+    boundsZMin = -110;
     boundsZMax = 10;
   } else if (id === 'spinner_corridor') {
-    // 2. ぐるぐる扇風機・回転バー回廊 (Compact Hit-Parade/Tundra-inspired compound: 回転バー+強風+加速 -> 二連平均台＆下段セーフ＆押出壁 -> 登り坂＆バンパー＆強風)
+    // 2. ぐるぐる扇風機・回転バー回廊 (Scaled by participant count)
+    const cw = scale.corridorWidth; // 16 / 18 / 20
+    const hw = cw / 2;
     woodTex.repeat.set(3, 9);
     const startAndZone1 = new THREE.Mesh(
-      new THREE.BoxGeometry(16, 1.2, 50),
+      new THREE.BoxGeometry(cw, 1.2, 50),
       new THREE.MeshStandardMaterial({ color: 0xffffff, map: woodTex, roughness: 0.6 })
     );
     startAndZone1.position.set(0, -0.6, -15);
     startAndZone1.receiveShadow = true;
     group.add(startAndZone1);
-    platforms.push({ minX: -8, maxX: 8, minZ: -40, maxZ: 10, y: 0 });
+    platforms.push({ minX: -hw, maxX: hw, minZ: -40, maxZ: 10, y: 0 });
 
-    // Corridor side pillars in Zone 1
     const pillarMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 });
     for (let z = 6; z >= -38; z -= 11) {
-      [-8.6, 8.6].forEach((px) => {
+      [-(hw + 0.6), hw + 0.6].forEach((px) => {
         const p = new THREE.Mesh(new THREE.BoxGeometry(1.2, 7.5, 1.2), pillarMat);
         p.position.set(px, 3.7, z);
         p.castShadow = true;
@@ -1252,74 +1278,69 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
       });
     }
 
-    // Zone 1: Center boost pad + 2 opposing rotating sweeper bars + 2 side fans
     addBoostPad(group, boostPads, 0, 0, -21, 3.2, 6.0, 0, 14.5);
     [-11, -31].forEach((sz, i) => {
-      addSpinnerBar(group, hazards, solidCylinders, sz, 0, 13.5, i % 2 === 0 ? 0xfacc15 : 0xef4444, i * 1.2, (i % 2 === 0 ? 1 : -1) * (1.9 + i * 0.25));
+      addSpinnerBar(group, hazards, solidCylinders, sz, 0, cw - 2.5, i % 2 === 0 ? 0xfacc15 : 0xef4444, i * 1.2, (i % 2 === 0 ? 1 : -1) * (1.9 + i * 0.25));
     });
     [-19, -36].forEach((fz, i) => {
-      addWallFan(group, hazards, fz, 0, 8, i % 2 === 0 ? 1 : -1, 10.2);
+      addWallFan(group, hazards, fz, 0, hw, i % 2 === 0 ? 1 : -1, 10.2);
     });
 
-    // CP1 landing (z = -40..-46)
     const cp1Deck = new THREE.Mesh(
-      new THREE.BoxGeometry(16, 1.2, 6),
+      new THREE.BoxGeometry(cw, 1.2, 6),
       new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.6 })
     );
     cp1Deck.position.set(0, -0.6, -43);
     cp1Deck.receiveShadow = true;
     group.add(cp1Deck);
-    platforms.push({ minX: -8, maxX: 8, minZ: -46, maxZ: -40, y: 0 });
-    addCheckpointStripe(group, -42, 0, 15.2);
+    platforms.push({ minX: -hw, maxX: hw, minZ: -46, maxZ: -40, y: 0 });
+    addCheckpointStripe(group, -42, 0, cw - 0.8);
 
-    // Zone 2: Hit-Parade style twin upper balance beams (fast direct route) + lower recovery deck (slower safe route) + 2 reciprocating pusher walls
     const beamMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.52 });
-    [-4.2, 4.2].forEach((bx) => {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.2, 24), beamMat);
+    const beamOffset = hw * 0.52;
+    [-beamOffset, beamOffset].forEach((bx) => {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.2, 24), beamMat);
       beam.position.set(bx, -0.6, -58);
       beam.receiveShadow = true;
       group.add(beam);
-      platforms.push({ minX: bx - 1.4, maxX: bx + 1.4, minZ: -70, maxZ: -46, y: 0 });
+      platforms.push({ minX: bx - 1.45, maxX: bx + 1.45, minZ: -70, maxZ: -46, y: 0 });
     });
     const connector = new THREE.Mesh(
-      new THREE.BoxGeometry(11.2, 1.2, 4.0),
+      new THREE.BoxGeometry(beamOffset * 2 + 2.9, 1.2, 4.0),
       new THREE.MeshStandardMaterial({ color: 0xbae6fd, roughness: 0.55 })
     );
     connector.position.set(0, -0.6, -58);
     connector.receiveShadow = true;
     group.add(connector);
-    platforms.push({ minX: -5.6, maxX: 5.6, minZ: -60, maxZ: -56, y: 0 });
+    platforms.push({ minX: -(beamOffset + 1.45), maxX: beamOffset + 1.45, minZ: -60, maxZ: -56, y: 0 });
 
-    // Lower safe recovery strip with hop-up step onto CP2 so small-group play stays lively
     const lowerStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(12, 0.8, 24),
+      new THREE.BoxGeometry(cw - 4, 0.8, 24),
       new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.82 })
     );
     lowerStrip.position.set(0, -1.6, -58);
     lowerStrip.receiveShadow = true;
     group.add(lowerStrip);
-    platforms.push({ minX: -6, maxX: 6, minZ: -70, maxZ: -46, y: -1.2 });
+    platforms.push({ minX: -(hw - 2), maxX: hw - 2, minZ: -70, maxZ: -46, y: -1.2 });
 
-    addPusherWall(group, hazards, 0, 0, -53, 4.2, 2.8, 1.5, 4.5, 1.95, 0);
-    addPusherWall(group, hazards, 0, 0, -64, 4.2, 2.8, 1.5, 4.5, 2.25, Math.PI * 0.85);
+    addPusherWall(group, hazards, 0, 0, -53, 4.2, 2.8, 1.5, hw * 0.56, 1.95, 0);
+    addPusherWall(group, hazards, 0, 0, -64, 4.2, 2.8, 1.5, hw * 0.56, 2.25, Math.PI * 0.85);
 
-    // CP2 landing (z = -70..-76)
     const cp2Deck = new THREE.Mesh(
-      new THREE.BoxGeometry(16, 1.2, 6),
+      new THREE.BoxGeometry(cw, 1.2, 6),
       new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.6 })
     );
     cp2Deck.position.set(0, -0.6, -73);
     cp2Deck.receiveShadow = true;
     group.add(cp2Deck);
-    platforms.push({ minX: -8, maxX: 8, minZ: -76, maxZ: -70, y: 0 });
-    addCheckpointStripe(group, -72, 0, 15.2);
+    platforms.push({ minX: -hw, maxX: hw, minZ: -76, maxZ: -70, y: 0 });
+    addCheckpointStripe(group, -72, 0, cw - 0.8);
 
-    // Zone 3: Compact climbing slope (z = -76..-93, y = 0 -> 4.5) + final wind fan + 2 bouncy bumpers
     const climbLen = 17;
     const climbRise = 4.5;
     const climbAngle = Math.atan2(climbRise, climbLen);
     const climbMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(16, 1.2, Math.hypot(climbLen, climbRise)),
+      new THREE.BoxGeometry(cw, 1.2, Math.hypot(climbLen, climbRise)),
       new THREE.MeshStandardMaterial({ color: 0xffffff, map: trackTex, roughness: 0.78 })
     );
     climbMesh.position.set(0, climbRise / 2 - 0.6, -76 - climbLen / 2);
@@ -1327,8 +1348,8 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
     climbMesh.receiveShadow = true;
     group.add(climbMesh);
     platforms.push({
-      minX: -8,
-      maxX: 8,
+      minX: -hw,
+      maxX: hw,
       minZ: -93,
       maxZ: -76,
       y: 0,
@@ -1337,41 +1358,41 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
       slopeStartY: 0,
       slopeEndY: climbRise,
     });
-    addWallFan(group, hazards, -84, climbRise * 0.45, 8, 1, 10.8);
-    addBouncyBumper(group, solidCylinders, -3.5, climbRise * 0.35, -82, 1.0, 1.85, 13.0);
-    addBouncyBumper(group, solidCylinders, 3.5, climbRise * 0.65, -87, 1.0, 1.85, 13.0);
+    addWallFan(group, hazards, -84, climbRise * 0.45, hw, 1, 10.8);
+    addBouncyBumper(group, solidCylinders, -hw * 0.44, climbRise * 0.35, -82, 1.0, 1.85, 13.0);
+    addBouncyBumper(group, solidCylinders, hw * 0.44, climbRise * 0.65, -87, 1.0, 1.85, 13.0);
 
-    // Goal deck (z = -93..-108, y = 4.5)
+    // Goal deck with spacious post-goal apron (z = -93..-111, y = 4.5)
     const goalDeck = new THREE.Mesh(
-      new THREE.BoxGeometry(16, 1.2, 15),
+      new THREE.BoxGeometry(cw, 1.2, 18),
       new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.62 })
     );
-    goalDeck.position.set(0, climbRise - 0.6, -100.5);
+    goalDeck.position.set(0, climbRise - 0.6, -102);
     goalDeck.receiveShadow = true;
     group.add(goalDeck);
-    platforms.push({ minX: -8, maxX: 8, minZ: -108, maxZ: -93, y: climbRise });
+    platforms.push({ minX: -hw, maxX: hw, minZ: -111, maxZ: -93, y: climbRise });
 
-    addGoalArch(group, -100, climbRise, 16);
-    addGoalLineTape(group, -100, climbRise, 14.8);
-    addFestiveBunting(group, -18, 16, 6.2);
-    addFestiveBunting(group, -43, 16, 6.2);
-    addFestiveBunting(group, -73, 16, 6.2);
-    addSchoolBackdrop(group, -126);
-    fillGridSpawns(6, 5, 0.5, 0.1, 2.3, 1.8);
+    addGoalArch(group, -100, climbRise, cw);
+    addGoalLineTape(group, -100, climbRise, cw - 1.2);
+    addFestiveBunting(group, -18, cw, 6.2);
+    addFestiveBunting(group, -43, cw, 6.2);
+    addFestiveBunting(group, -73, cw, 6.2);
+    addSchoolBackdrop(group, -128);
+    fillGridSpawns(6, 5, 0.5, 0.1, Math.min(2.8, (cw - 2) / 5.5), 1.8);
     checkpoints.push(
       { z: 2, x: 0, y: 0.2 },
       { z: -43, x: 0, y: 0.2 },
       { z: -73, x: 0, y: 0.2 }
     );
     finishZ = -100;
-    goalGate = { centerX: 0, halfW: 6.8, baseY: climbRise, height: 6.2, lineZ: -100, depthBehind: 7.5 };
+    goalGate = { centerX: 0, halfW: hw - 1.2, baseY: climbRise, height: 6.2, lineZ: -100, depthBehind: 9.5 };
     previewWaypoints = [
-      { pos: [11, climbRise + 8.0, -111], lookAt: [0, climbRise + 1.8, -92] },
-      { pos: [-12, 9.0, -58], lookAt: [0, 0.8, -58] },
-      { pos: [12, 8.2, -30], lookAt: [0, 1.2, -20] },
+      { pos: [hw + 3, climbRise + 8.0, -111], lookAt: [0, climbRise + 1.8, -92] },
+      { pos: [-(hw + 4), 9.0, -58], lookAt: [0, 0.8, -58] },
+      { pos: [hw + 4, 8.2, -30], lookAt: [0, 1.2, -20] },
     ];
-    boundsX = 9.0;
-    boundsZMin = -108;
+    boundsX = hw + 1.0;
+    boundsZMin = -111;
     boundsZMax = 10;
   } else if (id === 'door_dash') {
     // 3. 本物ドア・フェイクドアダッシュ (3D教室ドア迷路: 5x4迷路 -> CP1 -> ツイン迷路＆バンパー -> CP2 -> ミニ大玉坂+最終ドア -> ゴール門)
@@ -1392,12 +1413,12 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
     group.add(startFloor);
     platforms.push({ minX: -14, maxX: 14, minZ: -2, maxZ: 10, y: 0 });
 
-    // Zone 1: Main 5x4 Classroom Door Maze (z = -2 .. -36, width 27m)
-    const m1Cols = 5;
+    // Zone 1: Scaled Classroom Door Maze (4/5/6 cols x 4 rows)
+    const m1Cols = scale.mazeCols;
     const m1Rows = 4;
     const m1CellW = 5.4;
     const m1CellD = 8.5;
-    const m1W = m1Cols * m1CellW; // 27
+    const m1W = m1Cols * m1CellW;
     const m1D = m1Rows * m1CellD; // 34
     const m1ZStart = -2;
     const m1WallH = 3.1;
@@ -1512,8 +1533,8 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
     platforms.push({ minX: -14, maxX: 14, minZ: -43, maxZ: -36, y: 0 });
     addCheckpointStripe(group, -39.5, 0, 26);
 
-    // Zone 2: Compact 5x2 Second Door Maze + Bouncy Bumpers & Boost shortcut (z = -43 .. -62)
-    const m2Cols = 5;
+    // Zone 2: Scaled Second Door Maze + Bouncy Bumpers & Boost shortcut
+    const m2Cols = scale.mazeCols;
     const m2Rows = 2;
     const m2CellW = 5.4;
     const m2CellD = 9.5;
@@ -1690,19 +1711,19 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
       z: -88,
       baseY: miniRise,
       corridorWidth: 20,
-      doorCount: 3,
+      doorCount: Math.max(3, Math.min(5, scale.doorCountMain - 1)),
       rng,
       nextDoorIdx: () => nextDoor++,
     });
 
     addGoalArch(group, -95, miniRise, 18);
     addGoalLineTape(group, -95, miniRise, 16.8);
-    addFestiveBunting(group, -19, 28, 6.4);
-    addFestiveBunting(group, -52, 28, 6.4);
+    addFestiveBunting(group, -19, m1W + 1, 6.4);
+    addFestiveBunting(group, -52, m2W + 1, 6.4);
     addFestiveBunting(group, -88, 20, miniRise + 6.4);
     addSchoolBackdrop(group, -120);
-    addCampusTrees(group, -21, [-10, -28, -48, -68, -88]);
-    addCampusTrees(group, 21, [-10, -28, -48, -68, -88]);
+    addCampusTrees(group, -(m1W / 2 + 7), [-10, -28, -48, -68, -88]);
+    addCampusTrees(group, m1W / 2 + 7, [-10, -28, -48, -68, -88]);
     fillGridSpawns(6, 5, 1.5, 0.1, 2.8, 1.7);
     checkpoints.push(
       { z: 3.5, x: 0, y: 0.2 },
@@ -1710,14 +1731,14 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
       { z: -65, x: 0, y: 0.2 }
     );
     finishZ = -95;
-    goalGate = { centerX: 0, halfW: 7.8, baseY: miniRise, height: 6.2, lineZ: -95, depthBehind: 7.5 };
+    goalGate = { centerX: 0, halfW: 7.8, baseY: miniRise, height: 6.2, lineZ: -95, depthBehind: 8.5 };
     previewWaypoints = [
       { pos: [14, miniRise + 9.5, -106], lookAt: [0, miniRise + 1.5, -86] },
       { pos: [-16, 15.0, -52], lookAt: [0, 0.8, -50] },
       { pos: [17, 17.5, -14], lookAt: [0, 0.8, -22] },
     ];
-    boundsX = 13.6;
-    boundsZMin = -103;
+    boundsX = Math.max(11.5, m1W / 2 + 0.1);
+    boundsZMin = -104;
     boundsZMax = 10;
   } else if (id === 'jump_rope') {
     // 4. 大縄・回転バー跳び (Survival)
@@ -1790,14 +1811,21 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
     boundsZMax = 16;
     fallLimitY = -7;
   } else if (id === 'vanishing_floor') {
-    // 5. 消える床 (Multi-tier hexagonal honeycomb arena: radius 4 = 61 tiles/tier, 122 hex tiles total!)
-    const tiers = [
-      { y: 6.5, palette: [0xfde047, 0xfacc15, 0xfbbf24] },
-      { y: 0, palette: [0x38bdf8, 0x0ea5e9, 0x22d3ee] },
+    // 5. 消える床 (Dynamic 2 tiers for <=20 players, 3 tiers for 21-30 players!)
+    const allTierPalettes = [
+      [0xfde047, 0xfacc15, 0xfbbf24], // Top gold
+      [0x38bdf8, 0x0ea5e9, 0x22d3ee], // Mid sky blue
+      [0xf9a8d4, 0xf472b6, 0xec4899], // Bottom pink (large mode 3rd tier)
     ];
-    const hexRadius = 1.68; // visual radius (flat-to-corner)
-    const spacingR = 1.82; // slight gap so honeycomb reads cleanly
-    const gridRadius = 4; // axial hex grid radius 4 -> 61 tiles per tier!
+    const layerCount = scale.vanishingLayers; // 2 or 3
+    const tierGap = 6.2;
+    const tiers = Array.from({ length: layerCount }, (_, ti) => ({
+      y: (layerCount - 1 - ti) * tierGap,
+      palette: allTierPalettes[ti % allTierPalettes.length],
+    }));
+    const hexRadius = 1.68;
+    const spacingR = 1.82;
+    const gridRadius = scale.vanishingGridRadius; // 4 (122 hexes) or 5 (273 hexes)
     const hexGeo = new THREE.CylinderGeometry(hexRadius, hexRadius * 0.94, 0.42, 6);
     disposables.push(hexGeo);
 
@@ -1807,7 +1835,6 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
         const rMin = Math.max(-gridRadius, -q - gridRadius);
         const rMax = Math.min(gridRadius, -q + gridRadius);
         for (let r = rMin; r <= rMax; r++) {
-          // Pointy-top axial -> world XZ
           const x = spacingR * Math.sqrt(3) * (q + r / 2);
           const z = spacingR * 1.5 * r;
           const colorHex = tier.palette[Math.abs(q * 3 + r * 5) % tier.palette.length];
@@ -1844,39 +1871,48 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
       }
     });
 
-    // Spread spawn points nicely around center & mid ring of top hex floor
     tierSpawns.sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
     for (let i = 0; i < Math.min(30, tierSpawns.length); i++) {
       spawnPoints.push(tierSpawns[i]);
     }
 
-    addSchoolBackdrop(group, -38);
+    const topY = tiers[0].y;
+    const arenaExtent = gridRadius * spacingR * 1.85;
+    addSchoolBackdrop(group, -arenaExtent - 24);
     previewWaypoints = [
-      { pos: [20, 17, 19], lookAt: [0, 3.2, 0] },
-      { pos: [-19, 14, -17], lookAt: [0, 3.2, 0] },
+      { pos: [arenaExtent + 6, topY + 11, arenaExtent + 5], lookAt: [0, topY * 0.5, 0] },
+      { pos: [-(arenaExtent + 5), topY + 8, -(arenaExtent + 4)], lookAt: [0, topY * 0.5, 0] },
     ];
     fallLimitY = -8;
-    boundsX = 18;
-    boundsZMin = -18;
-    boundsZMax = 18;
+    boundsX = arenaExtent + 4;
+    boundsZMin = -(arenaExtent + 4);
+    boundsZMax = arenaExtent + 4;
   } else if (id === 'color_floor') {
-    // 6. カラーフロア (Expanded 8x8 arena with no orthogonally adjacent duplicate colors!)
-    const cols = 8;
-    const rows = 8;
+    // 6. カラーフロア (9x9 5 colors or 10x10 6 colors, distinct geometric marks, zero adjacent duplicates)
+    const cols = scale.colorFloorSize; // 9 or 10
+    const rows = scale.colorFloorSize;
+    colorCount = scale.colorFloorColors; // 5 or 6
+    const activePalette = COLOR_FLOOR_PALETTE.slice(0, colorCount);
     const tileSize = 3.6;
-    const gap = 0.18;
-    const colorGrid = generateNonAdjacentColorGrid(rows, cols, COLOR_FLOOR_PALETTE.length, rng);
+    const gap = 0.2;
+    const colorGrid = generateNonAdjacentColorGrid(rows, cols, activePalette.length, rng);
+
+    // Cache one textured material per active color (zero duplicate textures/GPU allocations)
+    const tileMats = activePalette.map((swatch) => {
+      const tex = createColorTileTexture(swatch.hex, swatch.mark, anisotropy);
+      const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, roughness: 0.48 });
+      disposables.push(tex, mat);
+      return mat;
+    });
+    const tileGeo = new THREE.BoxGeometry(tileSize, 0.55, tileSize);
+    disposables.push(tileGeo);
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const x = (c - (cols - 1) / 2) * (tileSize + gap);
         const z = (r - (rows - 1) / 2) * (tileSize + gap);
         const colorIdx = colorGrid[r][c];
-        const swatch = COLOR_FLOOR_PALETTE[colorIdx];
-        const tile = new THREE.Mesh(
-          new THREE.BoxGeometry(tileSize, 0.55, tileSize),
-          new THREE.MeshStandardMaterial({ color: swatch.hex, roughness: 0.45 })
-        );
+        const tile = new THREE.Mesh(tileGeo, tileMats[colorIdx]);
         tile.position.set(x, -0.27, z);
         tile.receiveShadow = true;
         group.add(tile);
@@ -1895,115 +1931,270 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
         spawnPoints.push(new THREE.Vector3(x, 0.15, z));
       }
     }
-    // Sort spawn points closest to center-front so players face the chalkboard vista
     spawnPoints.sort((a, b) => Math.hypot(a.x, a.z - 2) - Math.hypot(b.x, b.z - 2));
 
-    // Elevated giant chalkboard showing the safe color
-    chalkboardTextures = COLOR_FLOOR_PALETTE.map((c) =>
-      createChalkboardTexture(`セーフ: ${c.label}`, `${c.label}色のパネルに乗ろう！`, '#1e4d40', c.hex)
+    const boardZ = -((rows * (tileSize + gap)) / 2) - 4.0;
+    chalkboardTextures = activePalette.map((c) =>
+      createChalkboardTexture(`セーフ: ${c.label}`, `${c.mark} ${c.label}色のパネルに乗ろう！`, '#1e4d40', c.hex, c.mark)
     );
     chalkboardTextures.forEach((t) => disposables.push(t));
     chalkboardMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(20, 6.8, 0.55),
+      new THREE.BoxGeometry(22, 7.2, 0.55),
       new THREE.MeshStandardMaterial({ map: chalkboardTextures[0], roughness: 0.8 })
     );
-    chalkboardMesh.position.set(0, 6.9, -19.2);
+    chalkboardMesh.position.set(0, 7.2, boardZ);
     group.add(chalkboardMesh);
 
-    // Chalkboard support legs
-    [-8.2, 8.2].forEach((lx) => {
+    [-9.0, 9.0].forEach((lx) => {
       const leg = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.28, 9.2, 8),
+        new THREE.CylinderGeometry(0.28, 0.28, 9.8, 8),
         new THREE.MeshStandardMaterial({ color: 0x7c5333, roughness: 0.7 })
       );
-      leg.position.set(lx, 1.9, -19.2);
+      leg.position.set(lx, 2.0, boardZ);
       group.add(leg);
     });
 
-    addSchoolBackdrop(group, -42);
+    const halfBoard = (cols * (tileSize + gap)) / 2;
+    addSchoolBackdrop(group, boardZ - 24);
     previewWaypoints = [
-      { pos: [21, 15, 22], lookAt: [0, 2.5, -4] },
-      { pos: [-21, 14, 18], lookAt: [0, 2.5, -4] },
+      { pos: [halfBoard + 6, 16, halfBoard + 6], lookAt: [0, 2.2, -3] },
+      { pos: [-(halfBoard + 6), 15, halfBoard + 2], lookAt: [0, 2.2, -3] },
     ];
     fallLimitY = -8;
-    boundsX = 20;
-    boundsZMin = -20;
-    boundsZMax = 20;
+    boundsX = halfBoard + 3;
+    boundsZMin = -(halfBoard + 3);
+    boundsZMax = halfBoard + 3;
   } else {
-    // 7. しっぽ争奪 (Tail Tag courtyard with hurdles & vault boxes)
+    // 7. しっぽ争奪 (Overhauled large 3D courtyard: central raised podium + 4 ramps + 4 corner elevated platforms + spinners + divider walls + bumpers + pushers!)
+    const arenaSize = scale.tailArenaSize; // 36 / 40 / 44
+    const ha = arenaSize / 2;
     const courtTex = createCheckerTexture('#e2f5dc', '#cbe8c2', anisotropy);
     disposables.push(courtTex);
-    courtTex.repeat.set(4, 4);
+    courtTex.repeat.set(6, 6);
 
     const floor = new THREE.Mesh(
-      new THREE.BoxGeometry(30, 1.2, 30),
+      new THREE.BoxGeometry(arenaSize, 1.2, arenaSize),
       new THREE.MeshStandardMaterial({ color: 0xffffff, map: courtTex, roughness: 0.85 })
     );
     floor.position.set(0, -0.6, 0);
     floor.receiveShadow = true;
     group.add(floor);
-    platforms.push({ minX: -15, maxX: 15, minZ: -15, maxZ: 15, y: 0 });
+    platforms.push({ minX: -ha, maxX: ha, minZ: -ha, maxZ: ha, y: 0 });
 
-    // Low perimeter fence rails
+    // Perimeter fences with solid outer walls
     const fenceMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
-    [[0, -15, 30, 0.6], [0, 15, 30, 0.6], [-15, 0, 0.6, 30], [15, 0, 0.6, 30]].forEach(([fx, fz, fw, fd]) => {
-      const fence = new THREE.Mesh(new THREE.BoxGeometry(fw, 1.8, fd), fenceMat);
-      fence.position.set(fx, 0.9, fz);
+    [
+      [0, -ha, arenaSize, 0.7],
+      [0, ha, arenaSize, 0.7],
+      [-ha, 0, 0.7, arenaSize],
+      [ha, 0, 0.7, arenaSize],
+    ].forEach(([fx, fz, fw, fd]) => {
+      const fence = new THREE.Mesh(new THREE.BoxGeometry(fw, 2.2, fd), fenceMat);
+      fence.position.set(fx, 1.1, fz);
+      fence.castShadow = true;
+      fence.receiveShadow = true;
       group.add(fence);
     });
 
-    // Vault box platforms (跳び箱) in the courtyard
-    const vaultMat = new THREE.MeshStandardMaterial({ color: 0xd99b52, roughness: 0.65 });
-    const vaultTopMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.72 });
-    const vaultSpots: Array<[number, number]> = [
-      [0, 0],
-      [-7.5, -6.5],
-      [7.5, -6.5],
-      [-7.5, 6.5],
-      [7.5, 6.5],
-    ];
-    vaultSpots.forEach(([vx, vz]) => {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.25, 3.8), vaultMat);
-      box.position.set(vx, 0.625, vz);
-      box.castShadow = true;
-      box.receiveShadow = true;
-      const top = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.25, 3.9), vaultTopMat);
-      top.position.set(vx, 1.32, vz);
-      group.add(box, top);
-      platforms.push({
-        minX: vx - 1.9,
-        maxX: vx + 1.9,
-        minZ: vz - 1.9,
-        maxZ: vz + 1.9,
-        y: 1.45,
-      });
+    // Central climbable raised podium (y = 2.6, 7.6 x 7.6) with 4 sloped ramps!
+    const podW = 7.6;
+    const podH = 2.6;
+    const podiumMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.62 });
+    const podiumSideMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.58 });
+    const podiumMesh = new THREE.Mesh(new THREE.BoxGeometry(podW, podH, podW), podiumSideMat);
+    podiumMesh.position.set(0, podH / 2, 0);
+    podiumMesh.castShadow = true;
+    podiumMesh.receiveShadow = true;
+    const podiumTop = new THREE.Mesh(new THREE.BoxGeometry(podW + 0.16, 0.24, podW + 0.16), podiumMat);
+    podiumTop.position.set(0, podH - 0.1, 0);
+    podiumTop.receiveShadow = true;
+    group.add(podiumMesh, podiumTop);
+    platforms.push({ minX: -podW / 2, maxX: podW / 2, minZ: -podW / 2, maxZ: podW / 2, y: podH });
+    solidBoxes.push({ minX: -podW / 2, maxX: podW / 2, minY: 0, maxY: podH, minZ: -podW / 2, maxZ: podW / 2 });
+
+    // 4 walkable sloped ramps leading up to the central podium
+    const rampL = 5.0;
+    const rampW = 3.2;
+    const rampAng = Math.atan2(podH, rampL);
+    const rampGeo = new THREE.BoxGeometry(rampW, 0.55, Math.hypot(rampL, podH));
+    const rampGeoX = new THREE.BoxGeometry(Math.hypot(rampL, podH), 0.55, rampW);
+    const rampMat = new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.55 });
+    // South (+Z -> center)
+    const rS = new THREE.Mesh(rampGeo, rampMat);
+    rS.position.set(0, podH / 2 - 0.22, podW / 2 + rampL / 2);
+    rS.rotation.x = rampAng;
+    rS.receiveShadow = true;
+    group.add(rS);
+    platforms.push({
+      minX: -rampW / 2,
+      maxX: rampW / 2,
+      minZ: podW / 2,
+      maxZ: podW / 2 + rampL,
+      y: 0,
+      slopeStartZ: podW / 2 + rampL,
+      slopeEndZ: podW / 2,
+      slopeStartY: 0,
+      slopeEndY: podH,
+    });
+    // North (-Z -> center)
+    const rN = new THREE.Mesh(rampGeo, rampMat);
+    rN.position.set(0, podH / 2 - 0.22, -(podW / 2 + rampL / 2));
+    rN.rotation.x = -rampAng;
+    rN.receiveShadow = true;
+    group.add(rN);
+    platforms.push({
+      minX: -rampW / 2,
+      maxX: rampW / 2,
+      minZ: -(podW / 2 + rampL),
+      maxZ: -podW / 2,
+      y: 0,
+      slopeStartZ: -(podW / 2 + rampL),
+      slopeEndZ: -podW / 2,
+      slopeStartY: 0,
+      slopeEndY: podH,
+    });
+    // East (+X -> center)
+    const rE = new THREE.Mesh(rampGeoX, rampMat);
+    rE.position.set(podW / 2 + rampL / 2, podH / 2 - 0.22, 0);
+    rE.rotation.z = -rampAng;
+    rE.receiveShadow = true;
+    group.add(rE);
+    platforms.push({
+      minX: podW / 2,
+      maxX: podW / 2 + rampL,
+      minZ: -rampW / 2,
+      maxZ: rampW / 2,
+      y: 0,
+      slopeStartX: podW / 2 + rampL,
+      slopeEndX: podW / 2,
+      slopeStartY: 0,
+      slopeEndY: podH,
+    });
+    // West (-X -> center)
+    const rW = new THREE.Mesh(rampGeoX, rampMat);
+    rW.position.set(-(podW / 2 + rampL / 2), podH / 2 - 0.22, 0);
+    rW.rotation.z = rampAng;
+    rW.receiveShadow = true;
+    group.add(rW);
+    platforms.push({
+      minX: -(podW / 2 + rampL),
+      maxX: -podW / 2,
+      minZ: -rampW / 2,
+      maxZ: rampW / 2,
+      y: 0,
+      slopeStartX: -(podW / 2 + rampL),
+      slopeEndX: -podW / 2,
+      slopeStartY: 0,
+      slopeEndY: podH,
+    });
+
+    // 4 Corner Elevated Platforms (y = 1.9) tucked outward so mid-lanes stay wide open
+    const cornerOff = ha - 4.8;
+    const cornerPlatMat = new THREE.MeshStandardMaterial({ color: 0xfb923c, roughness: 0.58 });
+    [
+      [-cornerOff, -cornerOff, 1, 1],
+      [cornerOff, -cornerOff, -1, 1],
+      [-cornerOff, cornerOff, 1, -1],
+      [cornerOff, cornerOff, -1, -1],
+    ].forEach(([cx, cz, sx, sz]) => {
+      const pw = 5.6;
+      const ph = 1.9;
+      const plat = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, pw), cornerPlatMat);
+      plat.position.set(cx, ph / 2, cz);
+      plat.castShadow = true;
+      plat.receiveShadow = true;
+      group.add(plat);
+      platforms.push({ minX: cx - pw / 2, maxX: cx + pw / 2, minZ: cz - pw / 2, maxZ: cz + pw / 2, y: ph });
+      solidBoxes.push({ minX: cx - pw / 2, maxX: cx + pw / 2, minY: 0, maxY: ph, minZ: cz - pw / 2, maxZ: cz + pw / 2 });
+      // Dual stepping vault boxes flanking the inner faces (y = 1.0)
+      addVaultBox(group, platforms, solidBoxes, cx + sx * 4.4, 0, cz, 2.6, 1.0, 2.6);
+      addVaultBox(group, platforms, solidBoxes, cx, 0, cz + sz * 4.4, 2.6, 1.0, 2.6);
+    });
+
+    // 2 Solid tactical divider walls (衝立) on East/West outer lanes, leaving ~5m open clearance past ramp exits
+    const dividerMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.72 });
+    const dividerCapMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.5 });
+    const outerLaneOff = ha - 3.6;
+    [
+      { x: -outerLaneOff, z: 0, w: 0.85, d: 6.2 },
+      { x: outerLaneOff, z: 0, w: 0.85, d: 6.2 },
+    ].forEach(({ x, z, w, d }) => {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 2.2, d), dividerMat);
+      wall.position.set(x, 1.1, z);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.24, d + 0.14), dividerCapMat);
+      cap.position.set(x, 2.22, z);
+      group.add(wall, cap);
       solidBoxes.push({
-        minX: vx - 1.9,
-        maxX: vx + 1.9,
+        minX: x - w / 2,
+        maxX: x + w / 2,
         minY: 0,
-        maxY: 1.45,
-        minZ: vz - 1.9,
-        maxZ: vz + 1.9,
+        maxY: 2.3,
+        minZ: z - d / 2,
+        maxZ: z + d / 2,
       });
     });
 
-    addFestiveBunting(group, -12, 28, 6.2);
-    addFestiveBunting(group, 12, 28, 6.2);
-    addSchoolBackdrop(group, -32);
-    addCampusTrees(group, -20, [-10, 0, 10]);
-    addCampusTrees(group, 20, [-10, 0, 10]);
+    // 4 Bouncy Bumpers cleanly centered in each diagonal quadrant (>3m clearance from ramps, podium & vault boxes)
+    const bCoord = 7.2 + (ha - 18) * 0.4;
+    [
+      [-bCoord, -bCoord],
+      [bCoord, -bCoord],
+      [-bCoord, bCoord],
+      [bCoord, bCoord],
+    ].forEach(([bx, bz]) => {
+      addBouncyBumper(group, solidCylinders, bx, 0, bz, 1.1, 1.9, 13.5);
+    });
 
-    for (let i = 0; i < 20; i++) {
-      const a = (i / 20) * Math.PI * 2;
-      spawnPoints.push(new THREE.Vector3(Math.cos(a) * 10.5, 0.15, Math.sin(a) * 10.5));
+    // Rotating sweeper bar atop the central podium
+    addSpinnerBar(group, hazards, solidCylinders, 0, podH, 6.8, 0xfacc15, 0.4, 1.45);
+    // 2 Sliding pusher walls on North/South outer lanes (~5m clear of ramp exits & clear of corner vault steps)
+    addPusherWall(group, hazards, 0, 0, -outerLaneOff, 3.4, 2.3, 1.2, 3.6, 1.55, 0);
+    addPusherWall(group, hazards, 0, 0, outerLaneOff, 3.4, 2.3, 1.2, 3.6, 1.65, Math.PI);
+
+    addFestiveBunting(group, -14, arenaSize - 2, 7.2);
+    addFestiveBunting(group, 14, arenaSize - 2, 7.2);
+    addSchoolBackdrop(group, -ha - 20);
+    addCampusTrees(group, -(ha + 6), [-12, 0, 12]);
+    addCampusTrees(group, ha + 6, [-12, 0, 12]);
+
+    // Filter spawn candidates against solid obstacles so nobody spawns inside a wall, podium, or bumper
+    const isClearSpawn = (px: number, pz: number) => {
+      const pad = 0.85;
+      for (const b of solidBoxes) {
+        if (b.maxY > 0.2 && px > b.minX - pad && px < b.maxX + pad && pz > b.minZ - pad && pz < b.maxZ + pad) {
+          return false;
+        }
+      }
+      for (const c of solidCylinders) {
+        if (Math.hypot(px - c.x, pz - c.z) < c.radius + pad + 0.3) return false;
+      }
+      return Math.abs(px) < ha - 1.8 && Math.abs(pz) < ha - 1.8;
+    };
+    const rings = [10.6 + (ha - 18) * 0.2, 12.2 + (ha - 18) * 0.45, ha - 2.6];
+    for (const rad of rings) {
+      const count = 18;
+      for (let i = 0; i < count && spawnPoints.length < 30; i++) {
+        const a = (i / count) * Math.PI * 2 + (rad * 0.13);
+        const px = Math.cos(a) * rad;
+        const pz = Math.sin(a) * rad;
+        if (isClearSpawn(px, pz)) {
+          spawnPoints.push(new THREE.Vector3(px, 0.15, pz));
+        }
+      }
+    }
+    while (spawnPoints.length < 30) {
+      const a = (spawnPoints.length / 30) * Math.PI * 2;
+      spawnPoints.push(new THREE.Vector3(Math.cos(a) * 10.2, 0.15, Math.sin(a) * 10.2));
     }
     previewWaypoints = [
-      { pos: [18, 10.5, 18], lookAt: [0, 1.2, 0] },
-      { pos: [-18, 9.5, -16], lookAt: [0, 1.2, 0] },
+      { pos: [ha + 6, 14, ha + 6], lookAt: [0, 2.0, 0] },
+      { pos: [-(ha + 6), 13, -(ha + 4)], lookAt: [0, 2.0, 0] },
     ];
-    boundsX = 14.3;
-    boundsZMin = -14.3;
-    boundsZMax = 14.3;
+    boundsX = ha - 0.8;
+    boundsZMin = -(ha - 0.8);
+    boundsZMax = ha - 0.8;
     fallLimitY = -7;
   }
 
@@ -2025,6 +2216,7 @@ export function buildMinigameCourse(id: MinigameId, seed: number, anisotropy: nu
     boundsZMax,
     chalkboardMesh,
     chalkboardTextures,
+    colorCount,
     disposables,
     groundHeightAt: makeStandardGroundHelper(platforms),
   };

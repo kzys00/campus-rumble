@@ -225,7 +225,74 @@ export function electNextHost(players: PlayerInfo[], disconnectedHostId: string)
   return candidates[0] ?? null;
 }
 
-export const MAX_PLAYERS_HARD_LIMIT = 40;
+export const MAX_HUMAN_PLAYERS = 15;
+export const MAX_TOTAL_PLAYERS = 30;
+export const MAX_PLAYERS_HARD_LIMIT = MAX_TOTAL_PLAYERS;
+
+export interface CourseScaleProfile {
+  tier: 'compact' | 'standard' | 'large';
+  corridorWidth: number;
+  ballCount: number;
+  doorCountMain: number;
+  mazeCols: number;
+  vanishingLayers: number;
+  vanishingGridRadius: number;
+  colorFloorSize: number;
+  colorFloorColors: number;
+  tailArenaSize: number;
+  tailInitialCount: 1 | 2;
+}
+
+/**
+ * Dynamically scales arena dimensions, gimmick density, layers, and palette size
+ * based on total participants (human + CPU, up to 30).
+ */
+export function computeCourseScaleProfile(totalPlayers: number): CourseScaleProfile {
+  const n = Math.max(1, Math.min(MAX_TOTAL_PLAYERS, Math.round(totalPlayers)));
+  if (n <= 12) {
+    return {
+      tier: 'compact',
+      corridorWidth: 16,
+      ballCount: 5,
+      doorCountMain: 4,
+      mazeCols: 4,
+      vanishingLayers: 2,
+      vanishingGridRadius: 4, // 61 hexes x 2 = 122
+      colorFloorSize: 9, // 81 tiles
+      colorFloorColors: 5,
+      tailArenaSize: 36,
+      tailInitialCount: 1,
+    };
+  }
+  if (n <= 20) {
+    return {
+      tier: 'standard',
+      corridorWidth: 18,
+      ballCount: 6,
+      doorCountMain: 5,
+      mazeCols: 5,
+      vanishingLayers: 2,
+      vanishingGridRadius: 4, // 61 hexes x 2 = 122
+      colorFloorSize: 9, // 81 tiles
+      colorFloorColors: 5,
+      tailArenaSize: 40,
+      tailInitialCount: 2,
+    };
+  }
+  return {
+    tier: 'large',
+    corridorWidth: 20,
+    ballCount: 8,
+    doorCountMain: 6,
+    mazeCols: 6,
+    vanishingLayers: 3, // 3 tiers for 21-30 players!
+    vanishingGridRadius: 5, // 91 hexes x 3 = 273
+    colorFloorSize: 10, // 100 tiles
+    colorFloorColors: 6, // 6 distinct marked colors
+    tailArenaSize: 44,
+    tailInitialCount: 2,
+  };
+}
 
 export interface HostCountValidation {
   valid: boolean;
@@ -240,7 +307,7 @@ export interface HostCountValidation {
 
 /**
  * Validates room player limit and CPU count consistency.
- * Ensures maxPlayers >= current humanCount and humanCount + cpuCount <= maxPlayers.
+ * Enforces humanCount <= 15, maxPlayers <= 30, maxPlayers >= humanCount, and humanCount + cpuCount <= maxPlayers.
  */
 export function validateHostCounts(
   humanCount: number,
@@ -252,11 +319,15 @@ export function validateHostCounts(
   const cc = Number.isFinite(cpuCount) ? Math.floor(cpuCount) : 0;
 
   let error: string | null = null;
-  let suggestedMaxPlayers = Math.max(safeHumans, Math.min(MAX_PLAYERS_HARD_LIMIT, mp));
-  let suggestedCpuCount = Math.max(0, Math.min(MAX_PLAYERS_HARD_LIMIT - safeHumans, cc));
+  let suggestedMaxPlayers = Math.max(safeHumans, Math.min(MAX_TOTAL_PLAYERS, mp));
+  let suggestedCpuCount = Math.max(0, Math.min(MAX_TOTAL_PLAYERS - safeHumans, cc));
 
-  if (mp < 1 || mp > MAX_PLAYERS_HARD_LIMIT) {
-    error = `人数制限は1〜${MAX_PLAYERS_HARD_LIMIT}人で指定してください`;
+  if (safeHumans > MAX_HUMAN_PLAYERS) {
+    error = `人間の参加上限は最大${MAX_HUMAN_PLAYERS}人です`;
+    suggestedMaxPlayers = Math.min(MAX_TOTAL_PLAYERS, Math.max(MAX_HUMAN_PLAYERS, mp));
+    suggestedCpuCount = 0;
+  } else if (mp < 1 || mp > MAX_TOTAL_PLAYERS) {
+    error = `合計人数制限は1〜${MAX_TOTAL_PLAYERS}人で指定してください`;
   } else if (mp < safeHumans) {
     error = `現在の参加人数（${safeHumans}人）より少ない上限にはできません`;
     suggestedMaxPlayers = safeHumans;
@@ -264,6 +335,9 @@ export function validateHostCounts(
   } else if (cc < 0) {
     error = 'CPU人数は0以上で指定してください';
     suggestedCpuCount = 0;
+  } else if (safeHumans + cc > MAX_TOTAL_PLAYERS) {
+    error = `合計人数（${safeHumans + cc}人）は最大${MAX_TOTAL_PLAYERS}人までです`;
+    suggestedCpuCount = Math.max(0, Math.min(mp, MAX_TOTAL_PLAYERS) - safeHumans);
   } else if (safeHumans + cc > mp) {
     error = `合計人数（${safeHumans + cc}人）が人数制限（${mp}人）を超えています`;
     suggestedCpuCount = Math.max(0, mp - safeHumans);

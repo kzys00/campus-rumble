@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildCpuPlayers,
   calculateRoundPoints,
+  computeCourseScaleProfile,
   computeDynamicSkyGradient,
   computePhysicsSubsteps,
   electNextHost,
@@ -14,6 +15,8 @@ import {
   getTimeOfDayFromHour,
   isInsideGoalGate,
   isValidRoomCode,
+  MAX_HUMAN_PLAYERS,
+  MAX_TOTAL_PLAYERS,
   normalizeRoomCode,
   pickNextMinigame,
   rankAndScoreRound,
@@ -163,10 +166,20 @@ test('procedural BGM tracks have 4 distinct 16-step sections with valid chords a
   }
 });
 
-test('validateHostCounts enforces human minimum, upper bounds, and supports 20+ players', () => {
-  const ok20 = validateHostCounts(1, 20, 19);
-  assert.equal(ok20.valid, true);
-  assert.equal(ok20.totalCount, 20);
+test('validateHostCounts enforces 15 human / 30 total caps and supports full 30-player lobbies', () => {
+  assert.equal(MAX_HUMAN_PLAYERS, 15);
+  assert.equal(MAX_TOTAL_PLAYERS, 30);
+
+  const ok30 = validateHostCounts(1, 30, 29);
+  assert.equal(ok30.valid, true);
+  assert.equal(ok30.totalCount, 30);
+
+  const tooManyHumans = validateHostCounts(16, 30, 0);
+  assert.equal(tooManyHumans.valid, false);
+
+  const tooHighTotal = validateHostCounts(10, 30, 21);
+  assert.equal(tooHighTotal.valid, false);
+  assert.equal(tooHighTotal.suggestedCpuCount, 20);
 
   const tooLowMax = validateHostCounts(4, 2, 0);
   assert.equal(tooLowMax.valid, false);
@@ -176,9 +189,34 @@ test('validateHostCounts enforces human minimum, upper bounds, and supports 20+ 
   assert.equal(overflow.valid, false);
   assert.equal(overflow.suggestedCpuCount, 7);
 
-  const cpus = buildCpuPlayers(24, 1, new Set(['host']));
-  assert.equal(cpus.length, 24);
+  const cpus = buildCpuPlayers(29, 1, new Set(['host']));
+  assert.equal(cpus.length, 29);
   assert.ok(getClassroomSeatTransform(21).z < getClassroomSeatTransform(0).z);
+});
+
+test('computeCourseScaleProfile scales layers, color count, and tail holders by participant tier', () => {
+  const compact = computeCourseScaleProfile(10);
+  assert.equal(compact.tier, 'compact');
+  assert.equal(compact.vanishingLayers, 2);
+  assert.equal(compact.colorFloorSize, 9);
+  assert.equal(compact.colorFloorColors, 5);
+  assert.equal(compact.tailInitialCount, 1);
+
+  const standard = computeCourseScaleProfile(18);
+  assert.equal(standard.tier, 'standard');
+  assert.equal(standard.vanishingLayers, 2);
+  assert.equal(standard.colorFloorSize, 9);
+  assert.equal(standard.colorFloorColors, 5);
+  assert.equal(standard.tailInitialCount, 2);
+
+  const large = computeCourseScaleProfile(28);
+  assert.equal(large.tier, 'large');
+  assert.equal(large.vanishingLayers, 3);
+  assert.equal(large.vanishingGridRadius, 5);
+  assert.equal(large.colorFloorSize, 10);
+  assert.equal(large.colorFloorColors, 6);
+  assert.equal(large.tailInitialCount, 2);
+  assert.ok(large.tailArenaSize > standard.tailArenaSize);
 });
 
 test('achievements catalog contains all 30 unique entries with monotonic unlock/progress', () => {
@@ -305,6 +343,6 @@ test('generateDoorMazeLayout is BFS-solvable using only open and real_door edges
 
   const cpus = buildCpuPlayers(12, 1, new Set(['host']));
   const personalities = new Set(cpus.map((c) => c.cpuPersonality).filter(Boolean));
-  assert.equal(personalities.size, 6);
+  assert.deepEqual(personalities, new Set(['honor', 'rascal', 'clumsy', 'athlete', 'follower', 'trickster']));
 });
 

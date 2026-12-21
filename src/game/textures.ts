@@ -167,11 +167,43 @@ export function createDoorTexture(anisotropy = 4): THREE.CanvasTexture {
   return tex;
 }
 
+export function createColorTileTexture(
+  hex: string,
+  mark: string,
+  anisotropy = 4
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = hex;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle recessed border for tile readability
+  ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(7, 7, 242, 242);
+
+  // High-contrast geometric symbol for color-vision accessibility
+  ctx.fillStyle = 'rgba(255,255,255,0.52)';
+  ctx.font = 'bold 124px "M PLUS Rounded 1c", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(mark, 128, 134);
+
+  const tex = finalizeColorTex(new THREE.CanvasTexture(canvas), anisotropy);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
 export function createChalkboardTexture(
   titleText: string,
   subText: string,
   bgHex = '#235347',
-  accentSwatch?: string
+  accentSwatch?: string,
+  accentMark?: string
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
@@ -198,6 +230,13 @@ export function createChalkboardTexture(
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 10;
     ctx.strokeRect(72, 72, 180, 240);
+    if (accentMark) {
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.font = 'bold 112px "M PLUS Rounded 1c", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(accentMark, 162, 198);
+    }
   }
 
   ctx.fillStyle = '#f8fafc';

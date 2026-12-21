@@ -36,32 +36,96 @@ export type GoalBehavior = 'spectate' | 'free_roam';
 export type EmoteId = 'wave' | 'cheer' | 'laugh' | 'cry' | 'shock' | 'salute';
 
 export type CpuPersonality =
-  | 'sprinter'
-  | 'careful'
-  | 'jumper'
-  | 'trickster'
+  | 'honor'
+  | 'rascal'
+  | 'clumsy'
+  | 'athlete'
   | 'follower'
-  | 'lucky';
+  | 'trickster';
+
+export interface CpuStrategyHint {
+  speedBonus: number;
+  intelligenceDelta: number;
+  aggressionDelta: number;
+  jumpBiasDelta: number;
+  tactic: 'safe' | 'rush' | 'flank' | 'follow';
+}
 
 export const CPU_PERSONALITY_META: Record<
   CpuPersonality,
-  { label: string; color: string; speedMult: number; hazardDetectDist: number }
+  {
+    label: string;
+    color: string;
+    speedMult: number;
+    hazardDetectDist: number;
+    intelligence: number; // 0..1 (route quality, fake door memory, safe color reaction)
+    aggression: number; // 0..1 (grabbing, tail chase intensity)
+    jumpBias: number; // 0..1 (willingness to jump/dive)
+  }
 > = {
-  sprinter: { label: 'スプリンター', color: '#ef4444', speedMult: 1.045, hazardDetectDist: 4.1 },
-  careful: { label: '慎重派', color: '#0284c7', speedMult: 0.96, hazardDetectDist: 5.9 },
-  jumper: { label: 'ジャンプ好き', color: '#10b981', speedMult: 1.0, hazardDetectDist: 5.1 },
-  trickster: { label: 'いたずら好き', color: '#9333ea', speedMult: 1.015, hazardDetectDist: 4.6 },
-  follower: { label: '追従型', color: '#d97706', speedMult: 0.99, hazardDetectDist: 5.0 },
-  lucky: { label: 'マイペース', color: '#ec4899', speedMult: 0.975, hazardDetectDist: 4.4 },
+  honor: {
+    label: '優等生',
+    color: '#0284c7',
+    speedMult: 0.99,
+    hazardDetectDist: 6.0,
+    intelligence: 0.94,
+    aggression: 0.18,
+    jumpBias: 0.35,
+  },
+  rascal: {
+    label: 'やんちゃ',
+    color: '#ef4444',
+    speedMult: 1.045,
+    hazardDetectDist: 4.1,
+    intelligence: 0.48,
+    aggression: 0.92,
+    jumpBias: 0.55,
+  },
+  clumsy: {
+    label: 'おっちょこちょい',
+    color: '#ec4899',
+    speedMult: 0.965,
+    hazardDetectDist: 4.2,
+    intelligence: 0.38,
+    aggression: 0.25,
+    jumpBias: 0.42,
+  },
+  athlete: {
+    label: '体育会系',
+    color: '#10b981',
+    speedMult: 1.02,
+    hazardDetectDist: 5.2,
+    intelligence: 0.72,
+    aggression: 0.55,
+    jumpBias: 0.88,
+  },
+  follower: {
+    label: '追従型',
+    color: '#d97706',
+    speedMult: 0.995,
+    hazardDetectDist: 5.0,
+    intelligence: 0.68,
+    aggression: 0.35,
+    jumpBias: 0.4,
+  },
+  trickster: {
+    label: 'いたずら好き',
+    color: '#9333ea',
+    speedMult: 1.01,
+    hazardDetectDist: 4.7,
+    intelligence: 0.66,
+    aggression: 0.82,
+    jumpBias: 0.52,
+  },
 };
 
 export const CPU_PERSONALITY_LIST: CpuPersonality[] = [
-  'sprinter',
-  'careful',
-  'jumper',
-  'trickster',
+  'honor',
+  'rascal',
+  'clumsy',
+  'athlete',
   'follower',
-  'lucky',
+  'trickster',
 ];
 
 export interface AppearanceConfig {
@@ -118,10 +182,10 @@ export interface UserSettings {
 }
 
 export interface HostSettings {
-  maxPlayers: number; // 1..40 (must be >= human players)
+  maxPlayers: number; // 1..30 (total human + CPU <= 30, humans <= 15)
   ruleMode: RuleMode;
   totalRounds: number; // 1..7
-  cpuCount: number; // 0..39 (human + cpu <= maxPlayers)
+  cpuCount: number; // 0..29 (human + cpu <= maxPlayers)
   cpuDifficulty: Difficulty;
   allowFreeChat: boolean;
   fallBehavior: FallBehavior;
@@ -215,6 +279,7 @@ export interface HudSnapshot {
   myTailTime: number;
   safeColorLabel?: string;
   safeColorHex?: string;
+  safeColorMark?: string;
   safeColorCountdown?: number;
   roundNumber: number;
   totalRounds: number;
@@ -225,6 +290,7 @@ export interface HudSnapshot {
   isSpectating: boolean;
   spectateTargetName?: string;
   bannerText?: string | null;
+  countdownLabel?: '3' | '2' | '1' | 'GO!' | null;
   roundPlayers: Array<{
     id: string;
     name: string;
@@ -349,7 +415,7 @@ export const MINIGAMES: MinigameDef[] = [
   {
     id: 'vanishing_floor',
     name: '消える床',
-    shortDesc: '踏むと揺れて落ちる六角形タイルで生き残れ！',
+    shortDesc: '人数連動の2〜3層六角形タイルで生き残れ！',
     category: 'survival',
     durationSec: 50,
     accentColor: '#ec4899',
@@ -358,16 +424,16 @@ export const MINIGAMES: MinigameDef[] = [
   {
     id: 'color_floor',
     name: 'カラーフロア',
-    shortDesc: '広い8×8フロアで黒板のセーフカラーに乗ろう！',
+    shortDesc: '記号付き多色フロアで黒板のセーフカラーに乗ろう！',
     category: 'survival',
     durationSec: 50,
     accentColor: '#6366f1',
-    goalHint: '黒板の色を確認して素早く移動しよう',
+    goalHint: '黒板の色とマークを確認して素早く移動しよう',
   },
   {
     id: 'tail_tag',
     name: 'しっぽ争奪',
-    shortDesc: 'Ctrlの掴みでリボンしっぽを奪い合え！',
+    shortDesc: '立体高台と障害物を駆使して1〜2本のしっぽを奪い合え！',
     category: 'battle',
     durationSec: 45,
     accentColor: '#f97316',
@@ -376,10 +442,12 @@ export const MINIGAMES: MinigameDef[] = [
 ];
 
 export const COLOR_FLOOR_PALETTE = [
-  { key: 'red', label: '赤', hex: '#ef4444' },
-  { key: 'blue', label: '青', hex: '#3b82f6' },
-  { key: 'yellow', label: '黄', hex: '#eab308' },
-  { key: 'green', label: '緑', hex: '#22c55e' },
+  { key: 'red', label: '赤', mark: '●', hex: '#ef4444' },
+  { key: 'blue', label: '青', mark: '■', hex: '#3b82f6' },
+  { key: 'yellow', label: '黄', mark: '▲', hex: '#eab308' },
+  { key: 'green', label: '緑', mark: '◆', hex: '#22c55e' },
+  { key: 'purple', label: '紫', mark: '★', hex: '#9333ea' },
+  { key: 'orange', label: '橙', mark: '＋', hex: '#f97316' },
 ] as const;
 
 export const DEFAULT_KEY_BINDINGS: KeyBindings = {
