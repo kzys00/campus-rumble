@@ -81,6 +81,20 @@ function hasFullCap(accessory: AppearanceConfig['headAccessory']): boolean {
   return accessory === 'kouhaku_cap' || accessory === 'school_cap';
 }
 
+export function getAppearanceKey(a: AppearanceConfig): string {
+  return [
+    a.headAccessory,
+    a.bodyType,
+    a.color,
+    a.hairStyle ?? 'short',
+    a.hairColor ?? '#3b2c26',
+    a.uniformColor ?? '',
+    a.shoeStyle ?? 'uwabaki',
+    a.backAccessory ?? 'none',
+    a.nameTag ?? 'none',
+  ].join('|');
+}
+
 export function buildStudentCharacter(
   appearance: AppearanceConfig,
   shadowTexture: THREE.Texture
@@ -96,28 +110,58 @@ export function buildStudentCharacter(
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  // Determine uniform material palette
-  let torsoMat = navyMat;
-  let lowerMat = slatePantsMat;
-  let sleeveMat = navyMat;
+  const hairStyle = appearance.hairStyle ?? 'short';
+  const customHairMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(appearance.hairColor || '#3b2c26'),
+    roughness: 0.72,
+    metalness: 0.04,
+  });
+  const customUniformMat = appearance.uniformColor
+    ? new THREE.MeshStandardMaterial({
+        color: new THREE.Color(appearance.uniformColor),
+        roughness: 0.68,
+        metalness: 0.04,
+      })
+    : null;
 
-  if (appearance.bodyType === 'blazer') {
-    torsoMat = navyMat;
+  // Determine uniform material palette across all 9 campus outfits
+  let torsoMat = customUniformMat ?? navyMat;
+  let lowerMat = slatePantsMat;
+  let sleeveMat = customUniformMat ?? navyMat;
+
+  if (appearance.bodyType === 'blazer' || appearance.bodyType === 'blazer_open') {
+    torsoMat = customUniformMat ?? navyMat;
     lowerMat = slatePantsMat;
-    sleeveMat = navyMat;
+    sleeveMat = torsoMat;
   } else if (appearance.bodyType === 'sailor') {
-    torsoMat = whiteMat;
+    torsoMat = customUniformMat ?? whiteMat;
     lowerMat = navyMat;
-    sleeveMat = whiteMat;
+    sleeveMat = torsoMat;
   } else if (appearance.bodyType === 'gakuran') {
-    torsoMat = blackUniformMat;
-    lowerMat = blackUniformMat;
-    sleeveMat = blackUniformMat;
-  } else {
-    // gym uniform
-    torsoMat = whiteMat;
+    torsoMat = customUniformMat ?? blackUniformMat;
+    lowerMat = torsoMat;
+    sleeveMat = torsoMat;
+  } else if (appearance.bodyType === 'gym') {
+    torsoMat = customUniformMat ?? whiteMat;
     lowerMat = accentMat;
+    sleeveMat = torsoMat;
+  } else if (appearance.bodyType === 'jersey') {
+    torsoMat = customUniformMat ?? accentMat;
+    lowerMat = slatePantsMat;
+    sleeveMat = torsoMat;
+  } else if (appearance.bodyType === 'vest') {
+    torsoMat = customUniformMat ?? new THREE.MeshStandardMaterial({ color: 0xd6c3a5, roughness: 0.82 });
+    lowerMat = slatePantsMat;
     sleeveMat = whiteMat;
+  } else if (appearance.bodyType === 'festival_tee') {
+    torsoMat = customUniformMat ?? accentMat;
+    lowerMat = slatePantsMat;
+    sleeveMat = torsoMat;
+  } else {
+    // happi coat
+    torsoMat = customUniformMat ?? accentMat;
+    lowerMat = blackUniformMat;
+    sleeveMat = torsoMat;
   }
 
   // Rounded dimensional torso (cylinder + hemisphere shoulder/hip caps)
@@ -137,42 +181,42 @@ export function buildStudentCharacter(
   torsoBot.scale.set(1, 0.25, 1);
   bodyGroup.add(torsoBot);
 
-  // Layered 3D uniform details (stepped depth so silhouettes read cleanly from all angles)
-  if (appearance.bodyType === 'blazer') {
-    // Stepped white shirt V-panel
-    const shirtV = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 0.07), whiteMat);
-    shirtV.position.set(0, 1.15, 0.345);
+  if (appearance.bodyType === 'blazer' || appearance.bodyType === 'blazer_open') {
+    const shirtW = appearance.bodyType === 'blazer_open' ? 0.34 : 0.24;
+    const shirtV = new THREE.Mesh(new THREE.BoxGeometry(shirtW, 0.56, 0.07), whiteMat);
+    shirtV.position.set(0, appearance.bodyType === 'blazer_open' ? 1.03 : 1.12, 0.345);
     bodyGroup.add(shirtV);
 
-    // Sculpted left/right lapels framing the shirt
-    const lapelL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.36, 0.065), navyMat);
-    lapelL.position.set(-0.155, 1.16, 0.34);
-    lapelL.rotation.z = -0.22;
-    lapelL.rotation.y = -0.25;
-    const lapelR = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.36, 0.065), navyMat);
-    lapelR.position.set(0.155, 1.16, 0.34);
-    lapelR.rotation.z = 0.22;
-    lapelR.rotation.y = 0.25;
+    const lapelSpread = appearance.bodyType === 'blazer_open' ? 0.2 : 0.155;
+    const lapelL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.42, 0.065), torsoMat);
+    lapelL.position.set(-lapelSpread, 1.12, 0.34);
+    lapelL.rotation.z = -0.2;
+    lapelL.rotation.y = -0.24;
+    const lapelR = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.42, 0.065), torsoMat);
+    lapelR.position.set(lapelSpread, 1.12, 0.34);
+    lapelR.rotation.z = 0.2;
+    lapelR.rotation.y = 0.24;
     bodyGroup.add(lapelL, lapelR);
 
-    // Dimensional tie (knot + blade)
     const tieKnot = new THREE.Mesh(SHARED.tieKnotGeo, accentMat);
     tieKnot.position.set(0, 1.24, 0.39);
     const tieBlade = new THREE.Mesh(SHARED.tieBladeGeo, accentMat);
     tieBlade.position.set(0, 1.07, 0.395);
     bodyGroup.add(tieKnot, tieBlade);
 
-    // Gold school crest & blazer front buttons
     const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.03, 12), goldMat);
     badge.rotation.x = Math.PI / 2;
-    badge.position.set(0.2, 1.11, 0.355);
-    const btn1 = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), goldMat);
-    btn1.position.set(0, 0.87, 0.405);
-    const btn2 = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), goldMat);
-    btn2.position.set(0, 0.72, 0.415);
-    bodyGroup.add(badge, btn1, btn2);
+    badge.position.set(0.21, 1.11, 0.355);
+    bodyGroup.add(badge);
+
+    if (appearance.bodyType === 'blazer') {
+      const btn1 = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), goldMat);
+      btn1.position.set(0, 0.87, 0.405);
+      const btn2 = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), goldMat);
+      btn2.position.set(0, 0.72, 0.415);
+      bodyGroup.add(btn1, btn2);
+    }
   } else if (appearance.bodyType === 'sailor') {
-    // Classic sailor collar with back square flap + white trim band
     const collarRing = new THREE.Mesh(new THREE.CylinderGeometry(0.415, 0.43, 0.13, 20), navyMat);
     collarRing.position.set(0, 1.27, 0);
     const collarTrim = new THREE.Mesh(new THREE.TorusGeometry(0.422, 0.015, 6, 24), whiteMat);
@@ -185,7 +229,6 @@ export function buildStudentCharacter(
     backFlapLine.position.set(0, 1.09, -0.37);
     bodyGroup.add(collarRing, collarTrim, backFlap, backFlapLine);
 
-    // 3D Butterfly bow ribbon
     const bowGroup = new THREE.Group();
     bowGroup.position.set(0, 1.15, 0.405);
     const knot = new THREE.Mesh(SHARED.ribbonKnotGeo, accentMat);
@@ -204,14 +247,12 @@ export function buildStudentCharacter(
     bowGroup.add(knot, wingL, wingR, rTailL, rTailR);
     bodyGroup.add(bowGroup);
 
-    // Sculpted 3D pleated skirt (base cone + stepped vertical pleat ridges)
     const skirt = new THREE.Mesh(SHARED.skirtBaseGeo, lowerMat);
     skirt.position.y = 0.62;
     skirt.castShadow = true;
     bodyGroup.add(skirt);
-    const pleatCount = 12;
-    for (let i = 0; i < pleatCount; i++) {
-      const angle = (i / pleatCount) * Math.PI * 2;
+    for (let i = 0; i < 12; i++) {
+      const angle = (i / 12) * Math.PI * 2;
       const pleat = new THREE.Mesh(SHARED.pleatFinGeo, lowerMat);
       pleat.position.set(Math.sin(angle) * 0.415, 0.62, Math.cos(angle) * 0.415);
       pleat.rotation.y = angle;
@@ -219,13 +260,12 @@ export function buildStudentCharacter(
       bodyGroup.add(pleat);
     }
   } else if (appearance.bodyType === 'gakuran') {
-    // High stand-up collar with accent inner trim + vertical placket + 5 gold buttons
-    const standCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.32, 0.17, 18), blackUniformMat);
+    const standCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.32, 0.17, 18), torsoMat);
     standCollar.position.set(0, 1.32, 0);
     const collarPiping = new THREE.Mesh(new THREE.TorusGeometry(0.295, 0.02, 6, 20), accentMat);
     collarPiping.rotation.x = Math.PI / 2;
     collarPiping.position.set(0, 1.385, 0);
-    const placket = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.62, 0.04), blackUniformMat);
+    const placket = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.62, 0.04), torsoMat);
     placket.position.set(0, 0.96, 0.382);
     bodyGroup.add(standCollar, collarPiping, placket);
     for (let i = 0; i < 4; i++) {
@@ -233,8 +273,48 @@ export function buildStudentCharacter(
       btn.position.set(0, 1.21 - i * 0.16, 0.405 + (i >= 2 ? 0.012 : 0));
       bodyGroup.add(btn);
     }
+  } else if (appearance.bodyType === 'jersey') {
+    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.33, 0.14, 18), torsoMat);
+    stand.position.set(0, 1.31, 0);
+    const zip = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.68, 0.04), whiteMat);
+    zip.position.set(0, 0.96, 0.386);
+    const chestBand = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.09, 0.045), whiteMat);
+    chestBand.position.set(0, 1.07, 0.36);
+    bodyGroup.add(stand, zip, chestBand);
+  } else if (appearance.bodyType === 'vest') {
+    const shirtCollar = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.18, 0.08), whiteMat);
+    shirtCollar.position.set(0, 1.22, 0.345);
+    const tie = new THREE.Mesh(SHARED.tieBladeGeo, accentMat);
+    tie.position.set(0, 1.09, 0.39);
+    const hem = new THREE.Mesh(new THREE.CylinderGeometry(0.415, 0.42, 0.08, 18), whiteMat);
+    hem.position.set(0, 0.61, 0);
+    bodyGroup.add(shirtCollar, tie, hem);
+  } else if (appearance.bodyType === 'festival_tee') {
+    const neck = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.032, 6, 18), whiteMat);
+    neck.rotation.x = Math.PI / 2;
+    neck.position.set(0, 1.32, 0);
+    const emblem = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.03, 18), goldMat);
+    emblem.rotation.x = Math.PI / 2;
+    emblem.position.set(0, 1.02, 0.39);
+    const emblemInner = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.035, 18), whiteMat);
+    emblemInner.rotation.x = Math.PI / 2;
+    emblemInner.position.set(0, 1.02, 0.392);
+    bodyGroup.add(neck, emblem, emblemInner);
+  } else if (appearance.bodyType === 'happi') {
+    const obi = new THREE.Mesh(new THREE.CylinderGeometry(0.425, 0.43, 0.15, 18), whiteMat);
+    obi.position.set(0, 0.72, 0);
+    const collarL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.6, 0.055), blackUniformMat);
+    collarL.position.set(-0.08, 1.02, 0.37);
+    collarL.rotation.z = -0.14;
+    const collarR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.6, 0.055), blackUniformMat);
+    collarR.position.set(0.08, 1.02, 0.37);
+    collarR.rotation.z = 0.14;
+    const backCrest = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.04, 18), whiteMat);
+    backCrest.rotation.x = Math.PI / 2;
+    backCrest.position.set(0, 1.02, -0.385);
+    bodyGroup.add(obi, collarL, collarR, backCrest);
   } else {
-    // Gym uniform: collar ring + chest accent stripe + dimensional front/back bib (ゼッケン)
+    // Gym uniform
     const neckRing = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.034, 8, 22), accentMat);
     neckRing.rotation.x = Math.PI / 2;
     neckRing.position.set(0, 1.32, 0);
@@ -249,6 +329,45 @@ export function buildStudentCharacter(
     const waistBand = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.418, 0.08, 18), accentMat);
     waistBand.position.set(0, 0.61, 0);
     bodyGroup.add(neckRing, stripe, bibFront, bibBar, bibBack, waistBand);
+  }
+
+  // Nameplate / Armband detail
+  if (appearance.nameTag === 'nameplate') {
+    const tag = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.075, 0.03), whiteMat);
+    tag.position.set(-0.2, 1.08, 0.385);
+    const tagLine = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.025, 0.034), accentMat);
+    tagLine.position.set(-0.2, 1.08, 0.388);
+    bodyGroup.add(tag, tagLine);
+  } else if (appearance.nameTag === 'armband') {
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.13, 14), goldMat);
+    band.position.set(-0.48, 1.07, 0);
+    bodyGroup.add(band);
+  }
+
+  // Back accessories (backpack / randoseru / school bag)
+  if (appearance.backAccessory === 'backpack') {
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.54, 0.24), accentMat);
+    pack.position.set(0, 0.96, -0.44);
+    pack.castShadow = true;
+    const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.08), whiteMat);
+    pocket.position.set(0, 0.84, -0.58);
+    bodyGroup.add(pack, pocket);
+  } else if (appearance.backAccessory === 'randoseru') {
+    const rando = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.5, 0.26), accentMat);
+    rando.position.set(0, 0.98, -0.45);
+    rando.castShadow = true;
+    const flap = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.44, 0.05), goldMat);
+    flap.position.set(0, 1.0, -0.59);
+    bodyGroup.add(rando, flap);
+  } else if (appearance.backAccessory === 'school_bag') {
+    const bag = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.36, 0.18), new THREE.MeshStandardMaterial({ color: 0x3b2c26, roughness: 0.6 }));
+    bag.position.set(0.08, 0.88, -0.44);
+    bag.rotation.z = -0.18;
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.028, 6, 18), new THREE.MeshStandardMaterial({ color: 0x3b2c26, roughness: 0.6 }));
+    strap.position.set(0, 1.0, 0);
+    strap.rotation.y = 0.6;
+    strap.rotation.x = 0.4;
+    bodyGroup.add(bag, strap);
   }
 
   // Head group: ALL hair, face, hats, and accessories live inside headGroup
@@ -280,56 +399,119 @@ export function buildStudentCharacter(
   blushR.rotation.y = 0.46;
   headGroup.add(blushL, blushR);
 
-  // Hair system with automatic hat-fit / anti-clipping switching!
+  // 9 Hairstyles with automatic hat-fit / anti-clipping switching!
   const wearingCap = hasFullCap(appearance.headAccessory);
+  const hMat = customHairMat;
   if (wearingCap) {
     // Tucked lower hair shell fitted cleanly INSIDE the hat clearance radius
-    const hairTucked = new THREE.Mesh(SHARED.hairTuckedGeo, hairMat);
+    const hairTucked = new THREE.Mesh(SHARED.hairTuckedGeo, hMat);
     hairTucked.position.set(0, -0.025, -0.045);
     hairTucked.rotation.x = -0.34;
     hairTucked.scale.set(0.985, 0.88, 0.985);
     headGroup.add(hairTucked);
 
-    // Subtle trimmed nape hair peeking softly below the cap back edge
-    const napeL = new THREE.Mesh(SHARED.hairSideGeo, hairMat);
-    napeL.position.set(-0.34, -0.11, -0.1);
-    napeL.rotation.z = 0.14;
-    napeL.scale.set(0.8, 0.68, 0.8);
-    const napeR = new THREE.Mesh(SHARED.hairSideGeo, hairMat);
-    napeR.position.set(0.34, -0.11, -0.1);
-    napeR.rotation.z = -0.14;
-    napeR.scale.set(0.8, 0.68, 0.8);
-    headGroup.add(napeL, napeR);
+    if (hairStyle !== 'buzz') {
+      const napeL = new THREE.Mesh(SHARED.hairSideGeo, hMat);
+      napeL.position.set(-0.34, -0.11, -0.1);
+      napeL.rotation.z = 0.14;
+      napeL.scale.set(0.8, 0.68, 0.8);
+      const napeR = new THREE.Mesh(SHARED.hairSideGeo, hMat);
+      napeR.position.set(0.34, -0.11, -0.1);
+      napeR.rotation.z = -0.14;
+      napeR.scale.set(0.8, 0.68, 0.8);
+      headGroup.add(napeL, napeR);
+    }
+    if (hairStyle === 'twintails') {
+      [-0.42, 0.42].forEach((tx, idx) => {
+        const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.36, 6, 10), hMat);
+        tail.position.set(tx, -0.16, -0.18);
+        tail.rotation.z = idx === 0 ? 0.3 : -0.3;
+        headGroup.add(tail);
+      });
+    } else if (hairStyle === 'ponytail') {
+      const pTail = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.38, 6, 10), hMat);
+      pTail.position.set(0, -0.14, -0.44);
+      pTail.rotation.x = 0.35;
+      headGroup.add(pTail);
+    } else if (hairStyle === 'long') {
+      const backLong = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.52, 0.22), hMat);
+      backLong.position.set(0, -0.26, -0.28);
+      headGroup.add(backLong);
+    }
   } else {
     // Full sculpted hairstyle when no full hat is equipped
-    const hairBack = new THREE.Mesh(SHARED.hairShellGeo, hairMat);
-    hairBack.position.set(0, 0.025, -0.042);
+    const capScale = hairStyle === 'buzz' ? 0.96 : 1.0;
+    const hairBack = new THREE.Mesh(SHARED.hairShellGeo, hMat);
+    hairBack.position.set(0, hairStyle === 'buzz' ? 0.01 : 0.025, -0.042);
     hairBack.rotation.x = -0.28;
+    hairBack.scale.setScalar(capScale);
     headGroup.add(hairBack);
 
-    const bangL = new THREE.Mesh(SHARED.hairBangGeo, hairMat);
-    bangL.position.set(-0.18, 0.25, 0.27);
-    bangL.scale.set(1.25, 0.72, 0.82);
-    const bangC = new THREE.Mesh(SHARED.hairBangGeo, hairMat);
-    bangC.position.set(0.0, 0.27, 0.3);
-    bangC.scale.set(1.18, 0.68, 0.78);
-    const bangR = new THREE.Mesh(SHARED.hairBangGeo, hairMat);
-    bangR.position.set(0.19, 0.25, 0.27);
-    bangR.scale.set(1.2, 0.72, 0.82);
+    if (hairStyle !== 'buzz') {
+      const bangL = new THREE.Mesh(SHARED.hairBangGeo, hMat);
+      bangL.position.set(-0.18, 0.25, 0.27);
+      bangL.scale.set(hairStyle === 'mash' ? 1.4 : 1.25, hairStyle === 'mash' ? 0.85 : 0.72, 0.82);
+      const bangC = new THREE.Mesh(SHARED.hairBangGeo, hMat);
+      bangC.position.set(0.0, 0.27, 0.3);
+      bangC.scale.set(hairStyle === 'mash' ? 1.38 : 1.18, hairStyle === 'mash' ? 0.82 : 0.68, 0.78);
+      const bangR = new THREE.Mesh(SHARED.hairBangGeo, hMat);
+      bangR.position.set(0.19, 0.25, 0.27);
+      bangR.scale.set(hairStyle === 'mash' ? 1.4 : 1.2, hairStyle === 'mash' ? 0.85 : 0.72, 0.82);
+      headGroup.add(bangL, bangC, bangR);
 
-    const sideL = new THREE.Mesh(SHARED.hairSideGeo, hairMat);
-    sideL.position.set(-0.37, -0.02, 0.02);
-    sideL.rotation.z = 0.12;
-    const sideR = new THREE.Mesh(SHARED.hairSideGeo, hairMat);
-    sideR.position.set(0.37, -0.02, 0.02);
-    sideR.rotation.z = -0.12;
+      if (hairStyle !== 'two_block') {
+        const sideL = new THREE.Mesh(SHARED.hairSideGeo, hMat);
+        sideL.position.set(-0.37, hairStyle === 'bob' ? -0.1 : -0.02, 0.02);
+        sideL.scale.set(1, hairStyle === 'bob' ? 1.28 : 1, 1);
+        sideL.rotation.z = 0.12;
+        const sideR = new THREE.Mesh(SHARED.hairSideGeo, hMat);
+        sideR.position.set(0.37, hairStyle === 'bob' ? -0.1 : -0.02, 0.02);
+        sideR.scale.set(1, hairStyle === 'bob' ? 1.28 : 1, 1);
+        sideR.rotation.z = -0.12;
+        headGroup.add(sideL, sideR);
+      }
 
-    // Cute top ahoge tuft (hidden automatically when wearing a hat!)
-    const ahoge = new THREE.Mesh(SHARED.ahogeGeo, hairMat);
-    ahoge.position.set(0.02, HEAD_RADIUS + 0.08, 0.04);
-    ahoge.rotation.y = 0.4;
-    ahoge.rotation.z = -0.2;
-    headGroup.add(bangL, bangC, bangR, sideL, sideR, ahoge);
+      if (hairStyle === 'short' || hairStyle === 'mash') {
+        const ahoge = new THREE.Mesh(SHARED.ahogeGeo, hMat);
+        ahoge.position.set(0.02, HEAD_RADIUS + 0.08, 0.04);
+        ahoge.rotation.y = 0.4;
+        ahoge.rotation.z = -0.2;
+        headGroup.add(ahoge);
+      } else if (hairStyle === 'twintails') {
+        [-0.45, 0.45].forEach((tx, idx) => {
+          const tie = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.03, 6, 12), accentMat);
+          tie.position.set(tx * 0.9, 0.12, -0.14);
+          tie.rotation.y = Math.PI / 2;
+          const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.44, 8, 10), hMat);
+          tail.position.set(tx, -0.14, -0.18);
+          tail.rotation.z = idx === 0 ? 0.25 : -0.25;
+          headGroup.add(tie, tail);
+        });
+      } else if (hairStyle === 'ponytail') {
+        const tie = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.032, 6, 12), accentMat);
+        tie.position.set(0, 0.18, -0.4);
+        const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.135, 0.46, 8, 10), hMat);
+        tail.position.set(0, -0.06, -0.5);
+        tail.rotation.x = 0.32;
+        headGroup.add(tie, tail);
+      } else if (hairStyle === 'long') {
+        const backLong = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.68, 0.26), hMat);
+        backLong.position.set(0, -0.24, -0.26);
+        headGroup.add(backLong);
+      } else if (hairStyle === 'curly') {
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          const puff = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), hMat);
+          puff.position.set(Math.sin(a) * 0.34, 0.26 + (i % 2) * 0.08, Math.cos(a) * 0.28 - 0.04);
+          headGroup.add(puff);
+        }
+      } else if (hairStyle === 'two_block') {
+        const topVol = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 10), hMat);
+        topVol.position.set(0, 0.28, 0.0);
+        topVol.scale.set(1.06, 0.62, 1.06);
+        headGroup.add(topVol);
+      }
+    }
   }
 
   // Head accessories positioned parametrically relative to HEAD_RADIUS / HAIR_OUTER_RADIUS
@@ -433,7 +615,7 @@ export function buildStudentCharacter(
   const rightArm = makeArm(0.48);
   bodyGroup.add(leftArm, rightArm);
 
-  // Legs with sculpted dimensional uwabaki indoor shoes
+  const shoeIsSneaker = appearance.shoeStyle === 'sneaker';
   const makeLeg = (xOffset: number): THREE.Group => {
     const leg = new THREE.Group();
     leg.position.set(xOffset, 0.56, 0);
@@ -443,13 +625,13 @@ export function buildStudentCharacter(
 
     const sole = new THREE.Mesh(SHARED.shoeSoleGeo, soleMat);
     sole.position.set(0, -0.535, 0.055);
-    const shoeBody = new THREE.Mesh(SHARED.shoeBaseGeo, whiteMat);
+    const shoeBody = new THREE.Mesh(SHARED.shoeBaseGeo, shoeIsSneaker ? accentMat : whiteMat);
     shoeBody.position.set(0, -0.47, 0.045);
     shoeBody.castShadow = true;
-    const shoeToe = new THREE.Mesh(SHARED.shoeToeGeo, accentMat);
+    const shoeToe = new THREE.Mesh(SHARED.shoeToeGeo, shoeIsSneaker ? whiteMat : accentMat);
     shoeToe.position.set(0, -0.52, 0.145);
     shoeToe.scale.set(1.02, 0.85, 0.92);
-    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.246, 0.036, 0.075), accentMat);
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.246, 0.036, 0.075), shoeIsSneaker ? whiteMat : accentMat);
     strap.position.set(0, -0.418, 0.085);
 
     leg.add(legMesh, sole, shoeBody, shoeToe, strap);
@@ -493,7 +675,7 @@ export function buildStudentCharacter(
     rightLeg,
     tailMesh,
     shadowDisc,
-    appearanceKey: `${appearance.headAccessory}|${appearance.bodyType}|${appearance.color}`,
+    appearanceKey: getAppearanceKey(appearance),
   };
 }
 

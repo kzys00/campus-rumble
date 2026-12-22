@@ -25,6 +25,7 @@ import {
   UserSettings,
 } from './types/game';
 import {
+  applyBottomHalfElimination,
   buildCpuPlayers,
   detectTouchDevice,
   isValidRoomCode,
@@ -82,6 +83,8 @@ export default function App() {
   const netRef = useRef<PeerRoomManager | null>(null);
   const countdownTimerRef = useRef<number | null>(null);
   const lastMinigameRef = useRef<MinigameId | null>(null);
+  const usedMinigamesRef = useRef<Set<MinigameId>>(new Set());
+  const initialTotalPlayersRef = useRef<number>(8);
 
   const [isTouch] = useState<boolean>(() => detectTouchDevice());
   const [settings, setSettings] = useState<UserSettings>(() => loadUserSettings());
@@ -121,6 +124,7 @@ export default function App() {
   const [pendingMinigameId, setPendingMinigameId] = useState<MinigameId | null>(null);
   const [roundNumber, setRoundNumber] = useState(1);
   const [roundResults, setRoundResults] = useState<RoundResultEntry[]>([]);
+  const [isLastRoundBeforePodium, setIsLastRoundBeforePodium] = useState(false);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [autoNextSec, setAutoNextSec] = useState<number | null>(null);
   const handleNextRoundRef = useRef<() => void>(() => {});
@@ -138,6 +142,8 @@ export default function App() {
     roundNumber,
     pendingMinigameId,
     roomCode,
+    roundResults,
+    isLastRoundBeforePodium,
   });
   stateRef.current = {
     screen,
@@ -151,6 +157,8 @@ export default function App() {
     roundNumber,
     pendingMinigameId,
     roomCode,
+    roundResults,
+    isLastRoundBeforePodium,
   };
 
   // Sync body dataset state for accessibility & automated verification
@@ -366,7 +374,9 @@ export default function App() {
     setCountdownSec(null);
     setPendingMinigameId(minigameId);
     lastMinigameRef.current = minigameId;
+    usedMinigamesRef.current.add(minigameId);
     setRoundNumber(roundNum);
+    setIsLastRoundBeforePodium(false);
     setPaused(false);
     setScreen('playing');
 
@@ -505,7 +515,7 @@ export default function App() {
 
   const handleRoundFinishedByEngine = (results: RoundResultEntry[], stats?: LocalRoundStats) => {
     const st = stateRef.current;
-    const updatedPlayers = st.players.map((p) => {
+    const basePlayers = st.players.map((p) => {
       const r = results.find((e) => e.id === p.id);
       if (!r) return p;
       return {
@@ -515,14 +525,35 @@ export default function App() {
         lastRank: r.rank,
       };
     });
-    setPlayers(updatedPlayers);
-    setRoundResults(results);
-    const isFinal = st.roundNumber >= st.hostSettings.totalRounds;
-    evaluateRoundAchievements(results, stats, isFinal);
-    setScreen(isFinal ? 'final_ranking' : 'round_result');
+    const resultsWithLook = results.map((r) => {
+      const p = basePlayers.find((pl) => pl.id === r.id);
+      return p && !r.appearance ? { ...r, appearance: p.appearance } : r;
+    });
+    const elim = applyBottomHalfElimination({
+      rule: st.hostSettings.bottomHalfElimRule,
+      initialTotalPlayers: initialTotalPlayersRef.current,
+      players: basePlayers,
+      results: resultsWithLook,
+    });
+
+    setPlayers(elim.players);
+    setRoundResults(elim.results);
+
+    const activeLeft = elim.players.filter((p) => !p.outOfTournament).length;
+    const elimRuleActive =
+      st.hostSettings.bottomHalfElimRule &&
+      st.hostSettings.bottomHalfElimRule !== 'off' &&
+      initialTotalPlayersRef.current >= 15;
+    const isMatchOver =
+      st.roundNumber >= st.hostSettings.totalRounds || (Boolean(elimRuleActive) && activeLeft <= 2);
+
+    // Always display individual minigame round_result BEFORE the 3D victory podium!
+    setIsLastRoundBeforePodium(isMatchOver);
+    evaluateRoundAchievements(elim.results, stats, isMatchOver);
+    setScreen('round_result');
     soundRef.current?.setBgm('lobby');
     if (!st.isSolo && st.isHost) {
-      netRef.current?.sendRoundEnd(results, isFinal, updatedPlayers);
+      netRef.current?.sendRoundEnd(elim.results, false, elim.players);
     }
   };
 
@@ -620,7 +651,12 @@ export default function App() {
         } else if (msg.type === 'round_end' && !st.isHost) {
           setPlayers(msg.players);
           setRoundResults(msg.results);
-          setScreen(msg.isFinal ? 'final_ranking' : 'round_result');
+          if (msg.isFinal) {
+            setScreen('final_ranking');
+            engineRef.current?.enterPodiumScene(msg.results);
+          } else {
+            setScreen('round_result');
+          }
           sound.playSchoolChime();
         } else if (msg.type === 'return_lobby' && !st.isHost) {
           const resetGuests = st.players.map((p) => ({
@@ -882,8 +918,10 @@ export default function App() {
     matchEmotesRef.current = 0;
     round1RankRef.current = null;
     matchPlayerCountRef.current = players.length;
+    initialTotalPlayersRef.current = players.length;
+    usedMinigamesRef.current = new Set();
 
-    const picked = pickNextMinigame(hostSettings.ruleMode, lastMinigameRef.current);
+    const picked = pickNextMinigame(hostSettings.ruleMode, lastMinigameRef.current, Math.random, usedMinigamesRef.current);
     setPendingMinigameId(picked);
     setRoundNumber(1);
     let sec = 10;
@@ -912,6 +950,8 @@ export default function App() {
           eliminated: false,
           hasTail: false,
           tailTime: 0,
+          strikeCount: 0,
+          outOfTournament: false,
         }));
         setPlayers(resetRoster);
         if (!isSolo) {
@@ -932,8 +972,18 @@ export default function App() {
 
   const handleNextRound = () => {
     const st = stateRef.current;
+    if (st.isLastRoundBeforePodium) {
+      setIsLastRoundBeforePodium(false);
+      setScreen('final_ranking');
+      engineRef.current?.enterPodiumScene(st.roundResults);
+      soundRef.current?.playGoal();
+      if (!st.isSolo && st.isHost) {
+        netRef.current?.sendRoundEnd(st.roundResults, true, st.players);
+      }
+      return;
+    }
     const nextRoundNum = st.roundNumber + 1;
-    const picked = pickNextMinigame(st.hostSettings.ruleMode, lastMinigameRef.current);
+    const picked = pickNextMinigame(st.hostSettings.ruleMode, lastMinigameRef.current, Math.random, usedMinigamesRef.current);
     const seed = Date.now() & 0xffffff;
     if (!st.isSolo) {
       netRef.current?.sendRoundStart(picked, nextRoundNum, seed, st.hostSettings.totalRounds);
@@ -970,6 +1020,8 @@ export default function App() {
     soundRef.current?.playClick();
     setPaused(false);
     setScreen('lobby');
+    setIsLastRoundBeforePodium(false);
+    usedMinigamesRef.current = new Set();
     const reset = players.map((p) => ({
       ...p,
       score: 0,
@@ -978,6 +1030,8 @@ export default function App() {
       eliminated: false,
       hasTail: false,
       tailTime: 0,
+      strikeCount: 0,
+      outOfTournament: false,
     }));
     setPlayers(reset);
     engineRef.current?.enterLobbyScene(reset, localId, isHost);
@@ -1308,6 +1362,7 @@ export default function App() {
       {(screen === 'round_result' || screen === 'final_ranking') && (
         <ResultModal
           isFinal={screen === 'final_ranking'}
+          isLastRoundBeforePodium={screen === 'round_result' && isLastRoundBeforePodium}
           roundNumber={roundNumber}
           totalRounds={hostSettings.totalRounds}
           results={roundResults}

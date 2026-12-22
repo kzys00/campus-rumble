@@ -1,14 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Volume2, VolumeX, X, RotateCcw, Music, Play, Square } from 'lucide-react';
 import {
+  BACK_ACCESSORY_OPTIONS,
   BODY_TYPE_OPTIONS,
   COLOR_SWATCHES,
   DEFAULT_KEY_BINDINGS,
   EMOTE_CATALOG,
   EmoteId,
+  HAIR_COLOR_SWATCHES,
+  HAIR_STYLE_OPTIONS,
   HEAD_ACCESSORY_OPTIONS,
   KeyBindings,
+  NAME_TAG_OPTIONS,
   ShadowQuality,
+  SHOE_STYLE_OPTIONS,
+  UNIFORM_COLOR_SWATCHES,
   UserSettings,
 } from '../types/game';
 import { formatKeyCode } from '../game/rules';
@@ -177,8 +183,62 @@ export function SettingsModal({ settings, sound, achievements, onChange, onClose
                 </div>
 
                 <div>
-                  <div className="text-sm font-bold text-slate-700 mb-2">ボディータイプ（制服・体操服）</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="text-sm font-bold text-slate-700 mb-2">髪型（帽子装着時は自動でめり込み防止）</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {HAIR_STYLE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...settings,
+                            appearance: { ...settings.appearance, hairStyle: opt.id },
+                          })
+                        }
+                        className={`rounded-xl border-2 px-3 py-2 text-xs font-bold transition-colors ${
+                          (settings.appearance.hairStyle ?? 'short') === opt.id
+                            ? 'border-red-500 bg-red-50 text-red-700'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-sm font-bold text-slate-700 mb-2">髪色</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {HAIR_COLOR_SWATCHES.map((sw) => {
+                      const selected = (settings.appearance.hairColor ?? '#3b2c26').toLowerCase() === sw.hex.toLowerCase();
+                      return (
+                        <button
+                          key={sw.hex}
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...settings,
+                              appearance: { ...settings.appearance, hairColor: sw.hex },
+                            })
+                          }
+                          className={`flex items-center gap-2 rounded-xl border-2 px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                            selected
+                              ? 'border-slate-900 bg-slate-100 text-slate-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                          }`}
+                        >
+                          <span className="h-4 w-4 shrink-0 rounded-full border border-slate-300" style={{ backgroundColor: sw.hex }} />
+                          <span className="truncate">{sw.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-sm font-bold text-slate-700 mb-2">制服・服装（全9種）</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {BODY_TYPE_OPTIONS.map((opt) => (
                       <button
                         key={opt.id}
@@ -189,21 +249,53 @@ export function SettingsModal({ settings, sound, achievements, onChange, onClose
                             appearance: { ...settings.appearance, bodyType: opt.id },
                           })
                         }
-                        className={`flex flex-col items-start rounded-xl border-2 px-4 py-3 text-left transition-colors ${
+                        className={`flex flex-col items-start rounded-xl border-2 px-3 py-2 text-left transition-colors ${
                           settings.appearance.bodyType === opt.id
                             ? 'border-red-500 bg-red-50 text-red-800'
                             : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300'
                         }`}
                       >
-                        <span className="text-sm font-extrabold">{opt.label}</span>
-                        <span className="text-xs font-medium text-slate-500">{opt.sub}</span>
+                        <span className="text-xs font-extrabold">{opt.label}</span>
+                        <span className="text-[10px] font-medium text-slate-500">{opt.sub}</span>
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div>
-                  <div className="text-sm font-bold text-slate-700 mb-2">自分の色（リボン・ネクタイ・上履き連動）</div>
+                  <div className="text-sm font-bold text-slate-700 mb-2">制服のベース色</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {UNIFORM_COLOR_SWATCHES.map((sw) => {
+                      const selected = (settings.appearance.uniformColor ?? '').toLowerCase() === sw.hex.toLowerCase();
+                      return (
+                        <button
+                          key={sw.hex || 'auto'}
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...settings,
+                              appearance: { ...settings.appearance, uniformColor: sw.hex },
+                            })
+                          }
+                          className={`flex items-center gap-2 rounded-xl border-2 px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                            selected
+                              ? 'border-slate-900 bg-slate-100 text-slate-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                          }`}
+                        >
+                          <span
+                            className="h-4 w-4 shrink-0 rounded-full border border-slate-300"
+                            style={{ backgroundColor: sw.hex || '#94a3b8' }}
+                          />
+                          <span className="truncate">{sw.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-sm font-bold text-slate-700 mb-2">差し色（リボン・ネクタイ・ハチマキ・靴）</div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {COLOR_SWATCHES.map((sw) => {
                       const selected = settings.appearance.color.toLowerCase() === sw.hex.toLowerCase();
@@ -231,6 +323,81 @@ export function SettingsModal({ settings, sound, achievements, onChange, onClose
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <div className="text-xs font-bold text-slate-700 mb-1.5">靴</div>
+                    <div className="flex flex-col gap-1.5">
+                      {SHOE_STYLE_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...settings,
+                              appearance: { ...settings.appearance, shoeStyle: opt.id },
+                            })
+                          }
+                          className={`rounded-xl border-2 px-3 py-1.5 text-xs font-bold ${
+                            (settings.appearance.shoeStyle ?? 'uwabaki') === opt.id
+                              ? 'border-red-500 bg-red-50 text-red-700'
+                              : 'border-slate-200 bg-white text-slate-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-slate-700 mb-1.5">背中小物</div>
+                    <div className="flex flex-col gap-1.5">
+                      {BACK_ACCESSORY_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...settings,
+                              appearance: { ...settings.appearance, backAccessory: opt.id },
+                            })
+                          }
+                          className={`rounded-xl border-2 px-3 py-1.5 text-xs font-bold ${
+                            (settings.appearance.backAccessory ?? 'none') === opt.id
+                              ? 'border-red-500 bg-red-50 text-red-700'
+                              : 'border-slate-200 bg-white text-slate-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-slate-700 mb-1.5">名札・腕章</div>
+                    <div className="flex flex-col gap-1.5">
+                      {NAME_TAG_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...settings,
+                              appearance: { ...settings.appearance, nameTag: opt.id },
+                            })
+                          }
+                          className={`rounded-xl border-2 px-3 py-1.5 text-xs font-bold ${
+                            (settings.appearance.nameTag ?? 'none') === opt.id
+                              ? 'border-red-500 bg-red-50 text-red-700'
+                              : 'border-slate-200 bg-white text-slate-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>

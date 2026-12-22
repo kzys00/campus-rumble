@@ -119,6 +119,24 @@ export function GameHud({
             )}
           </div>
         )}
+        {hud.promptLabel && (
+          <div className="mt-1 flex items-center gap-2 rounded-xl border-2 border-white bg-slate-900/88 px-3.5 py-1 text-sm font-black text-white shadow-lg">
+            <span className="text-base leading-none">{hud.promptMark ?? ''}</span>
+            <span>お題: {hud.promptLabel}</span>
+          </div>
+        )}
+        {hud.musicActive !== undefined && (
+          <div
+            className={`mt-1 flex items-center gap-2 rounded-xl border-2 border-white px-3.5 py-1 text-sm font-black text-white shadow-lg ${
+              hud.musicActive ? 'bg-sky-600/90' : 'bg-red-600/95'
+            }`}
+          >
+            <span>{hud.musicActive ? '♪ 音楽中… まわろう！' : 'ストップ！イスへ！'}</span>
+            {hud.chairsLeft !== undefined && (
+              <span className="font-mono-num text-amber-200">残り{hud.chairsLeft}脚</span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* CENTER-TOP STAGE BANNER (Preview / All Finished Countdown) */}
@@ -237,6 +255,27 @@ export function GameHud({
                 {hud.myHasTail ? '保持中!' : `${hud.myTailTime.toFixed(0)}s`}
               </span>
             </div>
+          </>
+        )}
+        {(hud.minigameId === 'area_tug' ||
+          hud.minigameId === 'hoop_jump' ||
+          hud.minigameId === 'tamaire_dash') && (
+          <>
+            <div className="h-7 w-px bg-white/25" />
+            <div className="flex flex-col items-center leading-tight">
+              <span className="text-[10px] font-bold text-white/70">スコア</span>
+              <span className="font-mono-num text-2xl font-black text-sky-300">
+                {Math.floor(hud.myMiniScore ?? 0)}
+              </span>
+            </div>
+          </>
+        )}
+        {hud.carryingBall && (
+          <>
+            <div className="h-7 w-px bg-white/25" />
+            <span className="rounded-lg bg-amber-400 px-2 py-1 text-xs font-black text-slate-950">
+              玉をカゴへ！
+            </span>
           </>
         )}
       </div>
@@ -388,6 +427,7 @@ export function PauseModal({ onResume, onOpenSettings, onLeave }: PauseModalProp
 
 interface ResultModalProps {
   isFinal: boolean;
+  isLastRoundBeforePodium?: boolean;
   roundNumber: number;
   totalRounds: number;
   results: RoundResultEntry[];
@@ -399,6 +439,7 @@ interface ResultModalProps {
 
 export function ResultModal({
   isFinal,
+  isLastRoundBeforePodium = false,
   roundNumber,
   totalRounds,
   results,
@@ -411,20 +452,28 @@ export function ResultModal({
     ? [...results].sort((a, b) => b.totalScore - a.totalScore)
     : results;
 
+  const wrapperClass = isFinal
+    ? 'pointer-events-none fixed inset-0 z-40 flex items-end justify-center p-4 sm:items-center sm:justify-end sm:p-6'
+    : 'fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4';
+
+  const cardClass = isFinal
+    ? 'pointer-events-auto flex max-h-[50vh] sm:max-h-[82vh] w-full max-w-md sm:w-[360px] flex-col overflow-hidden rounded-3xl border-4 border-white bg-white/95 text-slate-900 shadow-2xl animate-cr-pop'
+    : 'flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border-4 border-white bg-white text-slate-900 shadow-2xl animate-cr-pop';
+
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4"
+      className={wrapperClass}
       role="dialog"
       aria-modal="true"
       aria-label={isFinal ? '最終ランキング' : 'ラウンド結果'}
     >
-      <div className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border-4 border-white bg-white text-slate-900 shadow-2xl animate-cr-pop">
+      <div className={cardClass}>
         <div className={`px-6 py-4 text-center text-white ${isFinal ? 'bg-amber-500' : 'bg-sky-600'}`}>
           <div className="text-xs font-extrabold tracking-widest opacity-90">
-            {isFinal ? '全ラウンド終了！' : `ROUND ${roundNumber} / ${totalRounds} 結果`}
+            {isFinal ? '🏆 最終表彰台 · 全ラウンド終了！' : `ROUND ${roundNumber} / ${totalRounds} 結果`}
           </div>
           <h2 className="text-2xl font-black mt-0.5">
-            {isFinal ? '最終ランキング' : 'ポイント獲得'}
+            {isFinal ? '最終ランキング' : isLastRoundBeforePodium ? '最終ラウンド結果' : 'ポイント獲得'}
           </h2>
         </div>
 
@@ -435,7 +484,7 @@ export function ResultModal({
               <div
                 key={r.id}
                 className={`flex items-center justify-between py-2.5 px-2 rounded-xl ${
-                  place === 1 ? 'bg-amber-50' : ''
+                  place === 1 ? 'bg-amber-50' : r.isOutOfTournament ? 'bg-slate-50 opacity-75' : ''
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -462,6 +511,19 @@ export function ResultModal({
                           {CPU_PERSONALITY_META[r.cpuPersonality].label}
                         </span>
                       )}
+                      {r.eliminatedThisRound ? (
+                        <span className="shrink-0 rounded-md bg-red-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                          脱落！
+                        </span>
+                      ) : r.isOutOfTournament ? (
+                        <span className="shrink-0 rounded-md bg-slate-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                          脱落済
+                        </span>
+                      ) : (r.strikeCount ?? 0) > 0 && !isFinal ? (
+                        <span className="shrink-0 rounded-md bg-orange-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                          下位{r.strikeCount}回
+                        </span>
+                      ) : null}
                     </div>
                     {!isFinal && (
                       <div className="text-xs text-slate-500">{r.statusText}</div>
@@ -498,13 +560,19 @@ export function ResultModal({
               onClick={onNext}
               className="rounded-2xl bg-red-500 px-8 py-3 text-base font-black text-white shadow-md hover:bg-red-400"
             >
-              {autoNextSec !== null ? `次のラウンドへ (${autoNextSec})` : '次のラウンドへ'}
+              {isLastRoundBeforePodium
+                ? autoNextSec !== null
+                  ? `表彰台・最終結果へ (${autoNextSec})`
+                  : '表彰台・最終結果へ'
+                : autoNextSec !== null
+                  ? `次のラウンドへ (${autoNextSec})`
+                  : '次のラウンドへ'}
             </button>
           ) : (
             <div className="text-sm font-bold text-slate-500">
               {autoNextSec !== null
-                ? `あと${autoNextSec}秒で次のステージへ進みます…`
-                : 'ホストが次のラウンドへ進みます…'}
+                ? `あと${autoNextSec}秒で${isLastRoundBeforePodium ? '表彰台へ' : '次のステージへ'}進みます…`
+                : `ホストが${isLastRoundBeforePodium ? '表彰台へ' : '次のラウンドへ'}進みます…`}
             </div>
           )}
         </div>

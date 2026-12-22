@@ -11,6 +11,7 @@ import {
   EmoteId,
   HostSettings,
   HudSnapshot,
+  MEMORY_CATCH_ITEMS,
   MINIGAMES,
   MinigameId,
   PerformanceSettings,
@@ -19,18 +20,21 @@ import {
   RoundResultEntry,
   SkyEnvironment,
 } from '../types/game';
-import { animateStudentRig, buildStudentCharacter, StudentRig } from './character';
+import { animateStudentRig, buildStudentCharacter, getAppearanceKey, StudentRig } from './character';
 import {
   buildClassroomLobby,
   buildMinigameCourse,
+  buildPodiumScene,
   buildTitleCourtyard,
   BuiltCourse,
+  PlatformBox,
 } from './courses';
 import { createContactShadowTexture } from './textures';
 import {
   computeCourseScaleProfile,
   computePhysicsSubsteps,
   getClassroomSeatTransform,
+  getDifficultyProfile,
   isInsideGoalGate,
   rankAndScoreRound,
   resolveActorVsSolidBox,
@@ -39,7 +43,7 @@ import {
 } from './rules';
 import { SoundEngine } from './audio';
 
-export type EngineMode = 'title' | 'lobby' | 'playing';
+export type EngineMode = 'title' | 'lobby' | 'playing' | 'podium';
 
 export interface TouchInputState {
   moveX: number;
@@ -89,6 +93,9 @@ interface ActorRuntime {
   postGoalTargetX?: number;
   postGoalTargetZ?: number;
   postGoalArrived?: boolean;
+  miniScore: number;
+  carryingBall: boolean;
+  seatedChairIdx: number | null;
 }
 
 interface ParticleSlot {
@@ -170,6 +177,7 @@ export class CampusRumbleEngine {
 
   private titleGroup: THREE.Group | null = null;
   private lobbyGroup: THREE.Group | null = null;
+  private podiumGroup: THREE.Group | null = null;
   private course: BuiltCourse | null = null;
   private currentMinigameId: MinigameId = 'giant_ball';
   private roundNumber = 1;
@@ -194,6 +202,15 @@ export class CampusRumbleEngine {
   private safeColorIdx = 0;
   private colorPhase: 'announce' | 'drop' | 'reset' = 'announce';
   private colorPhaseTimer = 5.0;
+
+  // Extra minigames & podium state (§13)
+  private musicActive = true;
+  private musicTimer = 6.0;
+  private chairsLeft = 0;
+  private memoryItemIdx = 0;
+  private memoryPhase: 'announce' | 'drop' = 'announce';
+  private memoryPhaseTimer = 4.6;
+  private confettiTimer = 0;
 
   // Per-round local player achievement tracking
   private roundStats: LocalRoundStats = {
@@ -465,6 +482,10 @@ export class CampusRumbleEngine {
       this.scene.remove(this.lobbyGroup);
       this.lobbyGroup = null;
     }
+    if (this.podiumGroup) {
+      this.scene.remove(this.podiumGroup);
+      this.podiumGroup = null;
+    }
     if (this.course) {
       this.scene.remove(this.course.group);
       this.course.disposables.forEach((d) => d.dispose());
@@ -507,9 +528,78 @@ export class CampusRumbleEngine {
 
     this.syncLobbyPlayers(players);
 
-    // Fixed camera facing straight toward the front of the 4x5 classroom chairs!
-    this.camera.position.set(0, 5.4, 10.6);
-    this.camera.lookAt(0, 1.5, -1.6);
+    // Fixed camera pulled back cleanly to frame all 5x6 (30) classroom seats + chalkboard
+    this.camera.position.set(0, 6.9, 13.8);
+    this.camera.lookAt(0, 1.35, -1.2);
+  }
+
+  public enterPodiumScene(ranked: RoundResultEntry[]): void {
+    this.mode = 'podium';
+    this.paused = false;
+    this.roundEndedFlag = true;
+    this.bannerText = null;
+    this.countdownLabel = null;
+    this.confettiTimer = 0;
+    this.clearModeGroups();
+    this.clearActors();
+    this.applySkyEnvironment(this.skyEnv);
+
+    this.podiumGroup = buildPodiumScene(this.anisotropy);
+    this.scene.add(this.podiumGroup);
+
+    const spots: Array<{ x: number; y: number; z: number; emote: EmoteId }> = [
+      { x: 0, y: 2.28, z: 0, emote: 'cheer' },
+      { x: -3.15, y: 1.53, z: 0, emote: 'wave' },
+      { x: 3.15, y: 1.03, z: 0, emote: 'salute' },
+    ];
+
+    const sorted = [...ranked].sort((a, b) => b.totalScore - a.totalScore);
+    sorted.slice(0, 10).forEach((entry, idx) => {
+      const appearance = entry.appearance ?? {
+        headAccessory: 'none' as const,
+        bodyType: 'blazer' as const,
+        color: entry.color,
+      };
+      const rig = buildStudentCharacter(appearance, this.shadowTexture);
+      this.scene.add(rig.root);
+      const spot =
+        idx < 3
+          ? spots[idx]
+          : {
+              x: ((idx - 3) - 3) * 2.1,
+              y: 0.06,
+              z: 3.4 + ((idx - 3) % 2) * 1.4,
+              emote: 'cheer' as EmoteId,
+            };
+      const info: PlayerInfo = {
+        id: entry.id,
+        name: entry.name,
+        isCpu: entry.isCpu,
+        isHost: false,
+        joinOrder: idx,
+        appearance,
+        score: entry.totalScore,
+        roundScore: entry.awarded,
+        lastRank: idx + 1,
+        finished: false,
+        eliminated: false,
+        hasTail: false,
+        tailTime: 0,
+      };
+      const actor = this.createActorRuntime(info, rig, spot.x, spot.y, spot.z);
+      actor.rotY = 0; // Face toward the celebratory camera
+      actor.emote = spot.emote;
+      actor.emoteTimer = 999;
+      rig.root.position.set(spot.x, spot.y, spot.z);
+      rig.root.rotation.set(0, 0, 0);
+      this.actors.set(entry.id, actor);
+    });
+
+    this.camera.position.set(0, 4.6, 11.4);
+    this.camera.lookAt(0, 2.1, 0);
+    this.spawnBurst(0, 5.2, 0, 0xfacc15, 28);
+    this.spawnBurst(-3.0, 4.2, 0, 0x38bdf8, 18);
+    this.spawnBurst(3.0, 4.2, 0, 0xf472b6, 18);
   }
 
   public syncLobbyPlayers(players: PlayerInfo[]): void {
@@ -525,10 +615,10 @@ export class CampusRumbleEngine {
       }
     });
 
-    // Place each player into 4x5 seat from top-right
+    // Place each player into 5x6 seat from top-right
     sorted.forEach((info, idx) => {
       const seat = getClassroomSeatTransform(idx);
-      const key = `${info.appearance.headAccessory}|${info.appearance.bodyType}|${info.appearance.color}`;
+      const key = getAppearanceKey(info.appearance);
       let actor = this.actors.get(info.id);
       if (actor && actor.rig.appearanceKey !== key) {
         this.scene.remove(actor.rig.root);
@@ -588,6 +678,11 @@ export class CampusRumbleEngine {
     this.safeColorIdx = 0;
     this.colorPhase = 'announce';
     this.colorPhaseTimer = 5.0;
+    this.musicActive = true;
+    this.musicTimer = 6.0;
+    this.memoryItemIdx = Math.floor(Math.random() * MEMORY_CATCH_ITEMS.length);
+    this.memoryPhase = 'announce';
+    this.memoryPhaseTimer = 4.6;
 
     this.clearModeGroups();
     this.clearActors();
@@ -595,6 +690,10 @@ export class CampusRumbleEngine {
 
     this.course = buildMinigameCourse(opts.minigameId, opts.seed, this.anisotropy, opts.players.length);
     this.scene.add(this.course.group);
+    this.chairsLeft = this.course.chairs?.filter((c) => c.active).length ?? 0;
+    if (opts.minigameId === 'memory_catch') {
+      this.updateMemoryCatchBoard();
+    }
     this.cpuStrategies = {};
     this.finishedOrderCounter = 0;
 
@@ -605,9 +704,9 @@ export class CampusRumbleEngine {
     this.camYaw = 0;
     this.camPitch = 0.36;
     this.camDist =
-      opts.minigameId === 'color_floor'
+      opts.minigameId === 'color_floor' || opts.minigameId === 'memory_catch'
         ? 18.0
-        : opts.minigameId === 'jump_rope'
+        : opts.minigameId === 'jump_rope' || opts.minigameId === 'area_tug' || opts.minigameId === 'tamaire_dash'
           ? 14
           : opts.minigameId === 'door_dash'
             ? 12.2
@@ -615,9 +714,11 @@ export class CampusRumbleEngine {
 
     const sorted = [...opts.players].sort((a, b) => a.joinOrder - b.joinOrder);
     const tailCount = computeCourseScaleProfile(opts.players.length).tailInitialCount;
+    let activeSpawnIdx = 0;
 
-    sorted.forEach((info, idx) => {
-      const sp = this.course!.spawnPoints[idx % this.course!.spawnPoints.length];
+    sorted.forEach((info) => {
+      const sp = this.course!.spawnPoints[activeSpawnIdx % this.course!.spawnPoints.length];
+      activeSpawnIdx += 1;
       const rig = buildStudentCharacter(info.appearance, this.shadowTexture);
       this.scene.add(rig.root);
       const actor = this.createActorRuntime(info, rig, sp.x, sp.y, sp.z);
@@ -626,7 +727,10 @@ export class CampusRumbleEngine {
       actor.checkpointX = sp.x;
       actor.checkpointY = sp.y;
       actor.checkpointZ = sp.z;
-      if (opts.minigameId === 'tail_tag' && idx < tailCount) {
+      if (info.outOfTournament) {
+        actor.eliminated = true;
+        rig.root.visible = false;
+      } else if (opts.minigameId === 'tail_tag' && activeSpawnIdx <= tailCount) {
         actor.hasTail = true;
       }
       rig.root.position.set(actor.x, actor.y, actor.z);
@@ -818,6 +922,9 @@ export class CampusRumbleEngine {
       aiRepathTimer: Math.random() * 0.5,
       aiJumpCooldown: 0,
       aiWallBounceDir: Math.random() < 0.5 ? -1 : 1,
+      miniScore: 0,
+      carryingBall: false,
+      seatedChairIdx: null,
     };
   }
 
@@ -872,6 +979,42 @@ export class CampusRumbleEngine {
 
     if (code === b.toggleNames && this.mode === 'playing' && !e.repeat) {
       this.toggleNamePlates();
+      return;
+    }
+
+    if (this.mode === 'podium') {
+      // Celebratory 3D victory podium: gentle orbit, cheering students, golden confetti
+      const angle = Math.sin(elapsed * 0.42) * 0.28;
+      this.camera.position.set(Math.sin(angle) * 11.4, 4.4 + Math.sin(elapsed * 0.7) * 0.28, Math.cos(angle) * 11.4);
+      this.camera.lookAt(0, 2.0, 0);
+
+      let rankIdx = 0;
+      this.actors.forEach((a) => {
+        const hop = rankIdx === 0 ? Math.abs(Math.sin(elapsed * 4.4)) * 0.42 : rankIdx < 3 ? Math.abs(Math.sin(elapsed * 3.6 + rankIdx)) * 0.22 : 0;
+        a.rig.root.position.set(a.x, a.y + hop, a.z);
+        animateStudentRig(a.rig, dt, {
+          speed: 0,
+          grounded: hop < 0.05,
+          diving: false,
+          grabbing: false,
+          seated: false,
+          hasTail: false,
+          emote: a.emote ?? 'cheer',
+          elapsed: elapsed + rankIdx * 0.5,
+          walkPhase: 0,
+          squashY: 1,
+        });
+        rankIdx += 1;
+      });
+
+      this.confettiTimer -= dt;
+      if (this.confettiTimer <= 0) {
+        this.confettiTimer = 0.42;
+        const colors = [0xfacc15, 0x38bdf8, 0xf472b6, 0x4ade80, 0xf97316, 0xffffff];
+        const col = colors[Math.floor(Math.random() * colors.length)];
+        this.spawnBurst((Math.random() - 0.5) * 9.5, 6.2 + Math.random() * 1.4, (Math.random() - 0.5) * 2.5, col, 6);
+      }
+      this.stepParticles(dt);
       return;
     }
 
@@ -1124,6 +1267,7 @@ export class CampusRumbleEngine {
     this.stepHazards(dt);
     this.stepColorFloor(dt);
     this.stepVanishingFloor(dt);
+    this.stepExtraMinigameMechanics(dt);
 
     // Update actors
     this.actors.forEach((actor) => {
@@ -1232,7 +1376,10 @@ export class CampusRumbleEngine {
             progressZ: -a.z, // progress moves toward -Z
             hasTail: a.hasTail,
             tailTime: a.tailTime,
+            miniScore: a.miniScore,
+            isOutOfTournament: a.info.outOfTournament,
             cpuPersonality: a.info.cpuPersonality,
+            appearance: a.info.appearance,
           }))
         );
         this.sound.playSchoolChime();
@@ -1329,6 +1476,215 @@ export class CampusRumbleEngine {
         h.x = (h.baseX ?? 0) + Math.sin(this.elapsedVisual * spd + (h.phase ?? 0)) * amp;
         h.vx = dt > 0.0001 ? (h.x - prevX) / dt : 0;
         h.mesh.position.x = h.x;
+      } else if (h.kind === 'hula_ring') {
+        h.angle = (h.angle ?? 0) + (h.angularSpeed ?? 1.55) * dt;
+        h.mesh.rotation.z = h.angle;
+      } else if (h.kind === 'dodge_ball') {
+        const vx = h.vx ?? 0;
+        const vz = h.vz ?? 0;
+        h.x += vx * dt;
+        h.z += vz * dt;
+        const minB = h.minZ ?? -13;
+        const maxB = h.maxZ ?? 13;
+        if (vx > 0 && h.x > maxB) h.x = minB;
+        else if (vx < 0 && h.x < minB) h.x = maxB;
+        if (vz > 0 && h.z > maxB) h.z = minB;
+        else if (vz < 0 && h.z < minB) h.z = maxB;
+        h.y = 1.25 + Math.abs(Math.sin(this.elapsedVisual * 5.2 + (h.phase ?? 0))) * 0.45;
+        h.mesh.position.set(h.x, h.y, h.z);
+        h.mesh.rotation.x += dt * 4;
+      }
+    }
+  }
+
+  private updateMemoryCatchBoard(): void {
+    if (!this.course?.chalkboardMesh || !this.course.chalkboardTextures) return;
+    const mat = this.course.chalkboardMesh.material as THREE.MeshStandardMaterial;
+    mat.map = this.course.chalkboardTextures[this.memoryItemIdx];
+    mat.needsUpdate = true;
+  }
+
+  private stepExtraMinigameMechanics(dt: number): void {
+    if (!this.course) return;
+    const id = this.currentMinigameId;
+
+    if (id === 'seesaw_court') {
+      const grouped = new Map<number, PlatformBox[]>();
+      for (const p of this.course.platforms) {
+        if (!p.isSeesaw) continue;
+        const key = Math.round(p.minZ * 10);
+        const list = grouped.get(key) ?? [];
+        list.push(p);
+        grouped.set(key, list);
+      }
+      grouped.forEach((list) => {
+        const first = list[0];
+        const pivotX = first.seesawPivotX ?? 0;
+        let torque = 0;
+        this.actors.forEach((a) => {
+          if (a.eliminated) return;
+          if (a.z >= first.minZ - 0.2 && a.z <= first.maxZ + 0.2 && Math.abs(a.x - pivotX) <= (first.seesawHalfW ?? 7) + 0.5 && Math.abs(a.y - first.y) < 2.2) {
+            torque += (a.x - pivotX) * 0.14;
+          }
+        });
+        const targetTilt = THREE.MathUtils.clamp(torque, -0.34, 0.34);
+        const nextTilt = THREE.MathUtils.damp(first.seesawTilt ?? 0, targetTilt, 3.6, dt);
+        for (const p of list) {
+          p.seesawTilt = nextTilt;
+          if (p.seesawGroup) p.seesawGroup.rotation.z = -nextTilt;
+        }
+      });
+    } else if (id === 'musical_chairs' && this.course.chairs && !this.roundEndedFlag) {
+      this.musicTimer -= dt;
+      if (this.musicActive) {
+        if (this.musicTimer <= 0) {
+          this.musicActive = false;
+          this.musicTimer = 4.5;
+          this.bannerText = 'ストップ！イスに座れ！';
+          this.sound.playCountdownTick(true);
+        }
+      } else {
+        // Auto-seat players close to an open active chair
+        for (const a of this.actors.values()) {
+          if (a.eliminated || a.seatedChairIdx !== null) continue;
+          for (let ci = 0; ci < this.course.chairs.length; ci++) {
+            const c = this.course.chairs[ci];
+            if (!c.active || c.occupiedBy !== null) continue;
+            if (Math.hypot(a.x - c.x, a.z - c.z) < 1.85) {
+              c.occupiedBy = a.info.id;
+              a.seatedChairIdx = ci;
+              a.x = c.x;
+              a.z = c.z;
+              a.vx = 0;
+              a.vz = 0;
+              this.spawnBurst(c.x, 1.0, c.z, 0xfacc15, 8);
+              if (a.info.id === this.localPlayerId) this.sound.playGoal();
+              break;
+            }
+          }
+        }
+        if (this.musicTimer <= 0) {
+          // Eliminate anyone not seated & remove 2 chairs for next wave
+          let unseated = 0;
+          this.actors.forEach((a) => {
+            if (!a.eliminated && a.seatedChairIdx === null) unseated += 1;
+          });
+          if (unseated > 0) {
+            this.actors.forEach((a) => {
+              if (!a.eliminated && a.seatedChairIdx === null) {
+                a.eliminated = true;
+                a.rig.root.visible = false;
+              }
+            });
+          }
+          const activeList = this.course.chairs.filter((c) => c.active);
+          const toDrop = Math.min(2, Math.max(0, activeList.length - 1));
+          for (let i = 0; i < toDrop; i++) {
+            const drop = activeList[activeList.length - 1 - i];
+            drop.active = false;
+            drop.mesh.visible = false;
+          }
+          this.course.chairs.forEach((c) => {
+            c.occupiedBy = null;
+          });
+          this.actors.forEach((a) => {
+            a.seatedChairIdx = null;
+          });
+          this.chairsLeft = this.course.chairs.filter((c) => c.active).length;
+          this.musicActive = true;
+          this.musicTimer = 5.5;
+          this.bannerText = null;
+          this.sound.playCountdownTick(false);
+        }
+      }
+    } else if (id === 'area_tug' && this.course.captureZoneRadius && !this.roundEndedFlag) {
+      const r = this.course.captureZoneRadius;
+      this.actors.forEach((a) => {
+        if (a.eliminated) return;
+        if (Math.hypot(a.x, a.z) <= r && a.y > -1.0) {
+          a.miniScore += dt * 2.0;
+        }
+      });
+    } else if (id === 'hoop_jump' && this.course.hoops && !this.roundEndedFlag) {
+      const arenaBound = Math.max(6, this.course.boundsX - 3.5);
+      for (const hoop of this.course.hoops) {
+        if (hoop.cooldown > 0) {
+          hoop.cooldown -= dt;
+          continue;
+        }
+        hoop.mesh.rotation.y += dt * 1.4;
+        for (const a of this.actors.values()) {
+          if (a.eliminated) continue;
+          if (Math.hypot(a.x - hoop.x, a.z - hoop.z) < hoop.radius && Math.abs(a.y + 0.9 - hoop.y) < 1.9) {
+            a.miniScore += hoop.points;
+            hoop.cooldown = 0.5;
+            this.spawnBurst(hoop.x, hoop.y, hoop.z, hoop.points > 1 ? 0xfacc15 : 0x38bdf8, 12);
+            if (a.info.id === this.localPlayerId) this.sound.playGoal();
+            hoop.x = (Math.random() - 0.5) * arenaBound * 1.8;
+            hoop.z = (Math.random() - 0.5) * arenaBound * 1.8;
+            hoop.mesh.position.set(hoop.x, hoop.y, hoop.z);
+            break;
+          }
+        }
+      }
+    } else if (id === 'tamaire_dash' && this.course.tamaireBalls && this.course.basketPos && !this.roundEndedFlag) {
+      const bp = this.course.basketPos;
+      for (const ball of this.course.tamaireBalls) {
+        if (!ball.active) {
+          ball.respawnTimer -= dt;
+          if (ball.respawnTimer <= 0) {
+            ball.active = true;
+            ball.mesh.visible = true;
+          }
+          continue;
+        }
+        for (const a of this.actors.values()) {
+          if (a.eliminated || a.carryingBall) continue;
+          if (Math.hypot(a.x - ball.x, a.z - ball.z) < 1.45 && a.y < 1.8) {
+            ball.active = false;
+            ball.respawnTimer = 4.2;
+            ball.mesh.visible = false;
+            a.carryingBall = true;
+            this.spawnBurst(ball.x, ball.y + 0.3, ball.z, 0xfef08a, 6);
+            if (a.info.id === this.localPlayerId) this.sound.playEmote();
+            break;
+          }
+        }
+      }
+      for (const a of this.actors.values()) {
+        if (a.eliminated || !a.carryingBall) continue;
+        if (Math.hypot(a.x - bp.x, a.z - bp.z) < 2.8) {
+          a.carryingBall = false;
+          a.miniScore += 1;
+          this.spawnBurst(bp.x, bp.y + 2.4, bp.z, 0xfacc15, 14);
+          if (a.info.id === this.localPlayerId) this.sound.playGoal();
+        }
+      }
+    } else if (id === 'memory_catch' && !this.roundEndedFlag) {
+      this.memoryPhaseTimer -= dt;
+      if (this.memoryPhase === 'announce' && this.memoryPhaseTimer <= 0) {
+        this.memoryPhase = 'drop';
+        this.memoryPhaseTimer = 2.6;
+        for (const p of this.course.platforms) {
+          if (!p.isMemoryTile || !p.mesh) continue;
+          if (p.memoryItemIdx !== this.memoryItemIdx) {
+            p.vanishState = 'fallen';
+            p.mesh.visible = false;
+          }
+        }
+        this.sound.playBump();
+      } else if (this.memoryPhase === 'drop' && this.memoryPhaseTimer <= 0) {
+        this.memoryPhase = 'announce';
+        this.memoryPhaseTimer = Math.max(3.2, 4.6 - this.elapsedMatch * 0.03);
+        const step = 1 + Math.floor(Math.random() * (MEMORY_CATCH_ITEMS.length - 1));
+        this.memoryItemIdx = (this.memoryItemIdx + step) % MEMORY_CATCH_ITEMS.length;
+        for (const p of this.course.platforms) {
+          if (!p.isMemoryTile || !p.mesh) continue;
+          p.vanishState = 'solid';
+          p.mesh.visible = true;
+        }
+        this.updateMemoryCatchBoard();
+        this.sound.playCountdownTick(false);
       }
     }
   }
@@ -1416,8 +1772,15 @@ export class CampusRumbleEngine {
   }
 
   private stepVanishingFloor(dt: number): void {
-    if (!this.course || this.currentMinigameId !== 'vanishing_floor') return;
-    const vanishDelay = 1.15; // Slightly longer readable delay on hex tiles
+    if (
+      !this.course ||
+      (this.currentMinigameId !== 'vanishing_floor' &&
+        this.currentMinigameId !== 'wobbly_desks' &&
+        this.currentMinigameId !== 'balloon_pop')
+    ) {
+      return;
+    }
+    const vanishDelay = this.currentMinigameId === 'balloon_pop' ? 0.95 : 1.15;
     for (const p of this.course.platforms) {
       if (!p.isVanishing || !p.mesh) continue;
       if (p.vanishState === 'shaking') {
@@ -1458,7 +1821,7 @@ export class CampusRumbleEngine {
   private stepActorPhysics(
     actor: ActorRuntime,
     dt: number,
-    category: 'race' | 'survival' | 'battle',
+    category: 'race' | 'survival' | 'battle' | 'score',
     isLocal: boolean
   ): void {
     if (actor.eliminated) return;
@@ -1617,7 +1980,10 @@ export class CampusRumbleEngine {
     if (actor.stunTimer <= 0 && !actor.diving) {
       const targetVx = moveX * speedLimit;
       const targetVz = moveZ * speedLimit;
-      const accel = actor.grounded ? 14 : 6.5;
+      const isSlip =
+        Boolean(this.course.isSlipperyCourse) &&
+        actor.grounded;
+      const accel = !actor.grounded ? 6.5 : isSlip ? 2.1 : 14;
       actor.vx = THREE.MathUtils.damp(actor.vx, targetVx, accel, dt);
       actor.vz = THREE.MathUtils.damp(actor.vz, targetVz, accel, dt);
       if (len > 0.12) {
@@ -1697,8 +2063,8 @@ export class CampusRumbleEngine {
       actor.y += actor.vy * sdt;
       actor.z += actor.vz * sdt;
 
-      // Boundary walls on race/tail-tag arenas
-      if (category === 'race' || category === 'battle') {
+      // Boundary walls on race/tail-tag/score arenas
+      if (category === 'race' || category === 'battle' || category === 'score') {
         actor.x = THREE.MathUtils.clamp(actor.x, -this.course.boundsX + 0.55, this.course.boundsX - 0.55);
         actor.z = THREE.MathUtils.clamp(actor.z, this.course.boundsZMin + 0.55, this.course.boundsZMax - 0.55);
       }
@@ -1910,6 +2276,41 @@ export class CampusRumbleEngine {
               this.camTrauma = Math.min(1, this.camTrauma + 0.45);
             }
           }
+        } else if (h.kind === 'dodge_ball') {
+          const dx = actor.x - h.x;
+          const dy = actor.y + 0.85 - h.y;
+          const dz = actor.z - h.z;
+          const minDist = (h.radius ?? 1.15) + 0.44;
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist < minDist) {
+            const nx = dist > 0.01 ? dx / dist : 1;
+            const nz = dist > 0.01 ? dz / dist : 0;
+            actor.vx = nx * 12.5 + (h.vx ?? 0) * 0.45;
+            actor.vz = nz * 12.5 + (h.vz ?? 0) * 0.45;
+            actor.vy = 5.8;
+            actor.grounded = false;
+            actor.stunTimer = 0.34;
+            if (isLocal) {
+              this.roundStats.fallsAndBigKnockbacks += 1;
+              this.sound.playBump();
+              this.camTrauma = Math.min(1, this.camTrauma + 0.5);
+            }
+          }
+        } else if (h.kind === 'hula_ring') {
+          const dz = Math.abs(actor.z - h.z);
+          if (dz < 0.52) {
+            const radial = Math.hypot(actor.x - h.x, actor.y + 0.9 - h.y);
+            const r = h.radius ?? 2.6;
+            if (Math.abs(radial - r) < 0.42 && Math.sin(h.angle ?? 0) > 0.35) {
+              actor.vz = actor.z >= h.z ? 6.5 : -6.5;
+              actor.vy = Math.max(actor.vy, 3.0);
+              actor.stunTimer = 0.24;
+              if (isLocal) {
+                this.sound.playBump();
+                this.camTrauma = Math.min(1, this.camTrauma + 0.32);
+              }
+            }
+          }
         }
       }
 
@@ -2031,10 +2432,7 @@ export class CampusRumbleEngine {
   }
 
   private getCpuSpeedMultiplier(): number {
-    const diff: Difficulty = this.hostSettings.cpuDifficulty;
-    if (diff === 'easy') return 0.76;
-    if (diff === 'hard') return 1.02;
-    return 0.9;
+    return getDifficultyProfile(this.hostSettings.cpuDifficulty).speedMult;
   }
 
   private computeCpuInput(actor: ActorRuntime, dt: number): {
@@ -2052,15 +2450,33 @@ export class CampusRumbleEngine {
     let dive = false;
     let grab = false;
 
+    const diffProfile = getDifficultyProfile(this.hostSettings.cpuDifficulty);
     const personality = actor.info.cpuPersonality ?? 'clumsy';
     const meta = CPU_PERSONALITY_META[personality];
     const hint = this.cpuStrategies[personality];
-    const intelligence = THREE.MathUtils.clamp(meta.intelligence + (hint?.intelligenceDelta ?? 0), 0.1, 1.0);
-    const aggression = THREE.MathUtils.clamp(meta.aggression + (hint?.aggressionDelta ?? 0), 0.05, 1.0);
-    const jumpBias = THREE.MathUtils.clamp(meta.jumpBias + (hint?.jumpBiasDelta ?? 0), 0.1, 1.0);
+    const intelligence = THREE.MathUtils.clamp(
+      meta.intelligence + diffProfile.intelligenceBonus + (hint?.intelligenceDelta ?? 0),
+      0.1,
+      1.0
+    );
+    const aggression = THREE.MathUtils.clamp(
+      meta.aggression + diffProfile.aggressionBonus + (hint?.aggressionDelta ?? 0),
+      0.05,
+      1.0
+    );
+    const jumpBias = THREE.MathUtils.clamp(meta.jumpBias * diffProfile.jumpAccuracy + (hint?.jumpBiasDelta ?? 0), 0.1, 1.0);
     const detectDist = meta.hazardDetectDist + (intelligence - 0.5) * 1.1;
 
-    if (this.currentMinigameId === 'giant_ball' || this.currentMinigameId === 'spinner_corridor' || this.currentMinigameId === 'door_dash') {
+    if (
+      this.currentMinigameId === 'giant_ball' ||
+      this.currentMinigameId === 'spinner_corridor' ||
+      this.currentMinigameId === 'door_dash' ||
+      this.currentMinigameId === 'seesaw_court' ||
+      this.currentMinigameId === 'blackboard_sprint' ||
+      this.currentMinigameId === 'slippery_hallway' ||
+      this.currentMinigameId === 'hula_relay' ||
+      this.currentMinigameId === 'summit_flag'
+    ) {
       if (actor.finished) return { moveX: 0, moveZ: 0, jump: false, dive: false, grab: false };
       if (actor.aiRepathTimer <= 0) {
         actor.aiRepathTimer =
@@ -2146,7 +2562,11 @@ export class CampusRumbleEngine {
           actor.aiJumpCooldown = personality === 'athlete' ? 0.5 : 0.64;
         }
       }
-    } else if (this.currentMinigameId === 'vanishing_floor') {
+    } else if (
+      this.currentMinigameId === 'vanishing_floor' ||
+      this.currentMinigameId === 'wobbly_desks' ||
+      this.currentMinigameId === 'balloon_pop'
+    ) {
       if (actor.aiRepathTimer <= 0) {
         actor.aiRepathTimer = 0.28 + (1 - intelligence) * 0.28;
         const safe = this.course.platforms.filter(
@@ -2169,10 +2589,13 @@ export class CampusRumbleEngine {
         jump = true;
         actor.aiJumpCooldown = personality === 'athlete' ? 0.6 : 0.82;
       }
-    } else if (this.currentMinigameId === 'color_floor') {
+    } else if (this.currentMinigameId === 'color_floor' || this.currentMinigameId === 'memory_catch') {
       if (actor.aiRepathTimer <= 0) {
-        actor.aiRepathTimer = 0.22 + (1 - intelligence) * 0.36;
-        const safe = this.course.platforms.filter((p) => p.isColorTile && p.colorIdx === this.safeColorIdx);
+        actor.aiRepathTimer = (0.22 + (1 - intelligence) * 0.36) * diffProfile.reactionScale;
+        const safe =
+          this.currentMinigameId === 'memory_catch'
+            ? this.course.platforms.filter((p) => p.isMemoryTile && p.memoryItemIdx === this.memoryItemIdx)
+            : this.course.platforms.filter((p) => p.isColorTile && p.colorIdx === this.safeColorIdx);
         if (safe.length > 0) {
           safe.sort((a, b) => {
             const da = Math.hypot((a.minX + a.maxX) / 2 - actor.x, (a.minZ + a.maxZ) / 2 - actor.z);
@@ -2188,6 +2611,62 @@ export class CampusRumbleEngine {
       if (jumpBias > 0.62 && Math.hypot(actor.aiTargetX - actor.x, actor.aiTargetZ - actor.z) > 4.2 && actor.aiJumpCooldown <= 0) {
         jump = true;
         actor.aiJumpCooldown = 0.95;
+      }
+    } else if (this.currentMinigameId === 'dodgeball_cannon') {
+      if (actor.aiRepathTimer <= 0) {
+        actor.aiRepathTimer = 0.45 + (1 - intelligence) * 0.4;
+        const ang = Math.random() * Math.PI * 2;
+        actor.aiTargetX = Math.cos(ang) * 7.5;
+        actor.aiTargetZ = Math.sin(ang) * 7.5;
+      }
+      for (const h of this.course.hazards) {
+        if (h.kind === 'dodge_ball' && Math.hypot(h.x - actor.x, h.z - actor.z) < 4.5 + intelligence * 1.6 && actor.aiJumpCooldown <= 0) {
+          jump = true;
+          actor.aiJumpCooldown = 0.72;
+        }
+      }
+    } else if (this.currentMinigameId === 'musical_chairs' && this.course.chairs) {
+      if (this.musicActive) {
+        const ang = this.elapsedVisual * 0.85 + (actor.info.joinOrder * 0.65);
+        actor.aiTargetX = Math.cos(ang) * 8.5;
+        actor.aiTargetZ = Math.sin(ang) * 8.5;
+      } else if (actor.seatedChairIdx === null) {
+        const open = this.course.chairs
+          .filter((c) => c.active && c.occupiedBy === null)
+          .sort((a, b) => Math.hypot(a.x - actor.x, a.z - actor.z) - Math.hypot(b.x - actor.x, b.z - actor.z));
+        if (open.length > 0) {
+          actor.aiTargetX = open[0].x;
+          actor.aiTargetZ = open[0].z;
+        }
+      }
+    } else if (this.currentMinigameId === 'area_tug') {
+      actor.aiTargetX = Math.sin(this.elapsedVisual + actor.info.joinOrder) * 2.5;
+      actor.aiTargetZ = Math.cos(this.elapsedVisual + actor.info.joinOrder) * 2.5;
+      if (Math.hypot(actor.x, actor.z) < 6 && aggression > 0.55) grab = true;
+    } else if (this.currentMinigameId === 'hoop_jump' && this.course.hoops) {
+      const nearest = [...this.course.hoops].sort(
+        (a, b) => Math.hypot(a.x - actor.x, a.z - actor.z) - Math.hypot(b.x - actor.x, b.z - actor.z)
+      )[0];
+      if (nearest) {
+        actor.aiTargetX = nearest.x;
+        actor.aiTargetZ = nearest.z;
+        if (Math.hypot(nearest.x - actor.x, nearest.z - actor.z) < 3.2 && actor.aiJumpCooldown <= 0) {
+          jump = true;
+          actor.aiJumpCooldown = 0.7;
+        }
+      }
+    } else if (this.currentMinigameId === 'tamaire_dash' && this.course.tamaireBalls && this.course.basketPos) {
+      if (actor.carryingBall) {
+        actor.aiTargetX = this.course.basketPos.x;
+        actor.aiTargetZ = this.course.basketPos.z;
+      } else {
+        const balls = this.course.tamaireBalls
+          .filter((b) => b.active)
+          .sort((a, b) => Math.hypot(a.x - actor.x, a.z - actor.z) - Math.hypot(b.x - actor.x, b.z - actor.z));
+        if (balls.length > 0) {
+          actor.aiTargetX = balls[0].x;
+          actor.aiTargetZ = balls[0].z;
+        }
       }
     } else if (this.currentMinigameId === 'tail_tag') {
       const bound = Math.max(12, this.course.boundsX - 1.6);
@@ -2455,6 +2934,7 @@ export class CampusRumbleEngine {
     const specTarget = isSpectating && aliveList.length > 0 ? aliveList[this.spectateIdx % aliveList.length] : undefined;
 
     const safeSwatch = COLOR_FLOOR_PALETTE[this.safeColorIdx];
+    const memItem = MEMORY_CATCH_ITEMS[this.memoryItemIdx];
 
     this.callbacks.onHudUpdate({
       timeRemaining: this.timeRemaining,
@@ -2466,6 +2946,12 @@ export class CampusRumbleEngine {
       myEliminated: me?.eliminated ?? false,
       myHasTail: me?.hasTail ?? false,
       myTailTime: me?.tailTime ?? 0,
+      myMiniScore: me?.miniScore ?? 0,
+      carryingBall: me?.carryingBall ?? false,
+      musicActive: this.currentMinigameId === 'musical_chairs' ? this.musicActive : undefined,
+      chairsLeft: this.currentMinigameId === 'musical_chairs' ? this.chairsLeft : undefined,
+      promptLabel: this.currentMinigameId === 'memory_catch' ? memItem.label : undefined,
+      promptMark: this.currentMinigameId === 'memory_catch' ? memItem.mark : undefined,
       safeColorLabel: this.currentMinigameId === 'color_floor' ? safeSwatch.label : undefined,
       safeColorHex: this.currentMinigameId === 'color_floor' ? safeSwatch.hex : undefined,
       safeColorMark: this.currentMinigameId === 'color_floor' ? safeSwatch.mark : undefined,

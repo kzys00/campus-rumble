@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyBottomHalfElimination,
   buildCpuPlayers,
   calculateRoundPoints,
   computeCourseScaleProfile,
@@ -11,6 +12,7 @@ import {
   generateNonAdjacentColorGrid,
   generateRoomCode,
   getClassroomSeatTransform,
+  getDifficultyProfile,
   getSeasonFromMonth,
   getTimeOfDayFromHour,
   isInsideGoalGate,
@@ -25,7 +27,7 @@ import {
   shouldEndRound,
   validateHostCounts,
 } from './rules';
-import type { PlayerInfo } from '../types/game';
+import { MINIGAMES, type MinigameId, type PlayerInfo } from '../types/game';
 import { BGM_TRACKS, midiToFreq, PLAYABLE_BGM_LIST } from './bgmData';
 import {
   ACHIEVEMENT_CATALOG,
@@ -61,23 +63,24 @@ test('pickNextMinigame never repeats the previous map consecutively', () => {
     const next = pickNextMinigame('standard', 'door_dash');
     assert.notEqual(next, 'door_dash');
   }
+  const raceIds = MINIGAMES.filter((m) => m.category === 'race').map((m) => m.id);
   const raceNext = pickNextMinigame('race_only', 'giant_ball');
-  assert.ok(['spinner_corridor', 'door_dash'].includes(raceNext));
+  assert.ok(raceIds.includes(raceNext));
 });
 
-test('classroom seating starts at top-right (row 0, col 4) for 4x5 layout', () => {
+test('classroom seating starts at top-right (row 0, col 5) for 5x6 (30-seat) layout', () => {
   const first = getClassroomSeatTransform(0);
   const second = getClassroomSeatTransform(1);
-  const row2First = getClassroomSeatTransform(5);
-  const last = getClassroomSeatTransform(19);
+  const row2First = getClassroomSeatTransform(6);
+  const last = getClassroomSeatTransform(29);
   assert.equal(first.row, 0);
-  assert.equal(first.col, 4);
+  assert.equal(first.col, 5);
   assert.equal(second.row, 0);
-  assert.equal(second.col, 3);
+  assert.equal(second.col, 4);
   assert.ok(first.x > second.x);
   assert.equal(row2First.row, 1);
-  assert.equal(row2First.col, 4);
-  assert.equal(last.row, 3);
+  assert.equal(row2First.col, 5);
+  assert.equal(last.row, 4);
   assert.equal(last.col, 0);
 });
 
@@ -191,7 +194,7 @@ test('validateHostCounts enforces 15 human / 30 total caps and supports full 30-
 
   const cpus = buildCpuPlayers(29, 1, new Set(['host']));
   assert.equal(cpus.length, 29);
-  assert.ok(getClassroomSeatTransform(21).z < getClassroomSeatTransform(0).z);
+  assert.ok(getClassroomSeatTransform(21).z > getClassroomSeatTransform(0).z);
 });
 
 test('computeCourseScaleProfile scales layers, color count, and tail holders by participant tier', () => {
@@ -353,4 +356,82 @@ test('generateDoorMazeLayout is BFS-solvable using only open and real_door edges
   const randomCpus = buildCpuPlayers(4, 1, new Set(['host']), 'random', detRng);
   assert.equal(randomCpus.length, 4);
   assert.equal(randomCpus.every((c) => !!c.cpuPersonality), true);
+});
+
+test('MINIGAMES has 20 unique entries and pickNextMinigame avoids repeats via excludeIds', () => {
+  assert.equal(MINIGAMES.length, 20);
+  assert.equal(new Set(MINIGAMES.map((m) => m.id)).size, 20);
+
+  const used = new Set<MinigameId>();
+  let prev: MinigameId | null = null;
+  for (let i = 0; i < 20; i++) {
+    const picked = pickNextMinigame('standard', prev, Math.random, used);
+    assert.equal(used.has(picked), false, `duplicate minigame ${picked}`);
+    used.add(picked);
+    prev = picked;
+  }
+  assert.equal(used.size, 20);
+});
+
+test('score category ranking and oni difficulty profile behave as specified', () => {
+  const scored = rankAndScoreRound('score', [
+    { id: 'a', name: 'A', isCpu: false, color: '#f00', previousScore: 0, finished: false, finishTime: 0, eliminated: false, survivalTime: 40, progressZ: 0, hasTail: false, tailTime: 0, miniScore: 3 },
+    { id: 'b', name: 'B', isCpu: true, color: '#0f0', previousScore: 10, finished: false, finishTime: 0, eliminated: false, survivalTime: 40, progressZ: 0, hasTail: false, tailTime: 0, miniScore: 12 },
+  ]);
+  assert.equal(scored[0].id, 'b');
+  assert.equal(scored[0].awarded, 50);
+  assert.equal(scored[0].totalScore, 60);
+  assert.equal(scored[1].id, 'a');
+
+  const easy = getDifficultyProfile('easy');
+  const normal = getDifficultyProfile('normal');
+  const hard = getDifficultyProfile('hard');
+  const oni = getDifficultyProfile('oni');
+  assert.ok(easy.speedMult < normal.speedMult);
+  assert.ok(normal.speedMult < hard.speedMult);
+  assert.ok(hard.speedMult < oni.speedMult);
+  assert.ok(oni.reactionScale < easy.reactionScale);
+});
+
+test('applyBottomHalfElimination ignores <15 players, tracks strikes >=15, and preserves >=2 survivors', () => {
+  const mkPlayer = (id: string, idx: number, strikes = 0): PlayerInfo => ({
+    id,
+    name: id,
+    isCpu: true,
+    isHost: false,
+    joinOrder: idx,
+    appearance: { headAccessory: 'none', bodyType: 'blazer', color: '#ef4444' },
+    score: 0,
+    roundScore: 0,
+    lastRank: 0,
+    finished: false,
+    eliminated: false,
+    hasTail: false,
+    tailTime: 0,
+    strikeCount: strikes,
+  });
+
+  const smallPlayers = Array.from({ length: 10 }, (_, i) => mkPlayer(`p${i}`, i));
+  const smallResults = smallPlayers.map((p, i) => ({
+    id: p.id, name: p.name, isCpu: true, color: '#ef4444', rank: i + 1, awarded: 1, totalScore: 1, statusText: 'ok',
+  }));
+  const ignored = applyBottomHalfElimination({ rule: '2', initialTotalPlayers: 10, players: smallPlayers, results: smallResults });
+  assert.equal(ignored.players.every((p) => (p.strikeCount ?? 0) === 0), true);
+
+  const bigPlayers = Array.from({ length: 16 }, (_, i) => mkPlayer(`p${i}`, i, i >= 8 ? 1 : 0));
+  const bigResults = bigPlayers.map((p, i) => ({
+    id: p.id, name: p.name, isCpu: true, color: '#ef4444', rank: i + 1, awarded: 1, totalScore: 1, statusText: 'ok',
+  }));
+  const applied = applyBottomHalfElimination({ rule: '2', initialTotalPlayers: 16, players: bigPlayers, results: bigResults });
+  assert.equal(applied.players.slice(0, 8).every((p) => !p.outOfTournament), true);
+  assert.equal(applied.players.slice(8).every((p) => p.outOfTournament === true), true);
+  assert.equal(applied.results[15].eliminatedThisRound, true);
+
+  // Preserves >= 2 active players even if 3 active remain on the cusp
+  const threePlayers = [mkPlayer('a', 0, 0), mkPlayer('b', 1, 1), mkPlayer('c', 2, 1)];
+  const threeResults = threePlayers.map((p, i) => ({
+    id: p.id, name: p.name, isCpu: true, color: '#ef4444', rank: i + 1, awarded: 1, totalScore: 1, statusText: 'ok',
+  }));
+  const kept = applyBottomHalfElimination({ rule: '2', initialTotalPlayers: 16, players: threePlayers, results: threeResults });
+  assert.ok(kept.players.filter((p) => !p.outOfTournament).length >= 2);
 });

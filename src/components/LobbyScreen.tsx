@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { ArrowLeft, Copy, Check, Send, Settings2, AlertTriangle } from 'lucide-react';
 import {
+  BottomHalfElimRule,
   ChatMessage,
   CPU_PERSONALITY_LIST,
   CPU_PERSONALITY_META,
   CpuPersonalityMode,
+  DIFFICULTY_META,
   Difficulty,
   FallBehavior,
   GoalBehavior,
@@ -285,7 +287,7 @@ export function LobbyScreen({
               onChange={(e) => onUpdateHostSettings({ ...hostSettings, ruleMode: e.target.value as RuleMode })}
               className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold"
             >
-              <option value="standard">おまかせ（全7種）</option>
+              <option value="standard">おまかせ（全20種）</option>
               <option value="race_only">レース系のみ</option>
               <option value="survival_only">サバイバル系のみ</option>
             </select>
@@ -298,7 +300,7 @@ export function LobbyScreen({
               onChange={(e) => onUpdateHostSettings({ ...hostSettings, totalRounds: Number(e.target.value) })}
               className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold"
             >
-              {[1, 2, 3, 5, 7].map((n) => (
+              {[1, 2, 3, 5, 7, 10, 15, 20].map((n) => (
                 <option key={n} value={n}>{n}ラウンド</option>
               ))}
             </select>
@@ -307,15 +309,44 @@ export function LobbyScreen({
           <label className="flex items-center justify-between text-xs font-bold">
             <span>CPU難易度</span>
             <select
+              aria-label="CPU難易度"
               value={hostSettings.cpuDifficulty}
               onChange={(e) => onUpdateHostSettings({ ...hostSettings, cpuDifficulty: e.target.value as Difficulty })}
               className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold"
             >
               <option value="easy">やさしい</option>
               <option value="normal">ふつう</option>
-              <option value="hard">つよい</option>
+              <option value="hard">むずかしい</option>
+              <option value="oni">おに</option>
             </select>
           </label>
+
+          <div className="space-y-1">
+            <label className="flex items-center justify-between text-xs font-bold">
+              <span className={validation.totalCount < 15 ? 'text-slate-400' : ''}>下位半分脱落ルール</span>
+              <select
+                aria-label="下位半分脱落ルール"
+                disabled={validation.totalCount < 15}
+                value={validation.totalCount < 15 ? 'off' : (hostSettings.bottomHalfElimRule ?? 'off')}
+                onChange={(e) =>
+                  onUpdateHostSettings({
+                    ...hostSettings,
+                    bottomHalfElimRule: e.target.value as BottomHalfElimRule,
+                  })
+                }
+                className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+              >
+                <option value="off">なし（全員継続）</option>
+                <option value="2">下位2回で脱落</option>
+                <option value="3">下位3回で脱落</option>
+              </select>
+            </label>
+            {validation.totalCount < 15 && (
+              <div className="text-[10px] font-bold text-slate-400 text-right">
+                15人以上で選択可能
+              </div>
+            )}
+          </div>
 
           <label className="flex items-center justify-between text-xs font-bold">
             <span>CPUの性格</span>
@@ -452,7 +483,7 @@ export function LobbyScreen({
           <div className="pointer-events-auto hidden sm:flex flex-col rounded-2xl border-2 border-white/80 bg-slate-900/75 px-4 py-2.5 text-xs text-white/90 shadow-lg">
             <span className="font-bold">出席人数: {players.length} / {hostSettings.maxPlayers}</span>
             <span className="text-white/70 mt-0.5">
-              {hostSettings.totalRounds}ラウンド · CPU {hostSettings.cpuCount}体（{hostSettings.cpuDifficulty === 'easy' ? 'やさしい' : hostSettings.cpuDifficulty === 'hard' ? 'つよい' : 'ふつう'}）
+              {hostSettings.totalRounds}ラウンド · CPU {hostSettings.cpuCount}体（{DIFFICULTY_META[hostSettings.cpuDifficulty].label}）
             </span>
           </div>
         )}
