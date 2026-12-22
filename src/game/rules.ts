@@ -3,6 +3,7 @@ import {
   CPU_NAMES,
   CPU_PERSONALITY_LIST,
   CpuPersonality,
+  CpuPersonalityMode,
   COLOR_SWATCHES,
   HEAD_ACCESSORY_OPTIONS,
   BODY_TYPE_OPTIONS,
@@ -646,7 +647,13 @@ export function generateDoorMazeLayout(
 }
 
 
-export function buildCpuPlayers(count: number, startOrder: number, existingIds: Set<string>): PlayerInfo[] {
+export function buildCpuPlayers(
+  count: number,
+  startOrder: number,
+  existingIds: Set<string>,
+  personalityMode: CpuPersonalityMode = 'balanced',
+  rng: () => number = Math.random
+): PlayerInfo[] {
   const clamped = Math.max(0, Math.min(MAX_PLAYERS_HARD_LIMIT - 1, Math.floor(count)));
   const result: PlayerInfo[] = [];
   for (let i = 0; i < clamped; i++) {
@@ -659,6 +666,12 @@ export function buildCpuPlayers(count: number, startOrder: number, existingIds: 
       bodyType: BODY_TYPE_OPTIONS[(i + 1) % BODY_TYPE_OPTIONS.length].id,
       color: COLOR_SWATCHES[(i + 1) % COLOR_SWATCHES.length].hex,
     };
+    const personality: CpuPersonality =
+      personalityMode === 'balanced'
+        ? CPU_PERSONALITY_LIST[i % CPU_PERSONALITY_LIST.length]
+        : personalityMode === 'random'
+          ? CPU_PERSONALITY_LIST[Math.floor(rng() * CPU_PERSONALITY_LIST.length) % CPU_PERSONALITY_LIST.length]
+          : personalityMode;
     result.push({
       id,
       name: suffix > 0 ? `${baseName}${suffix + 1}` : baseName,
@@ -673,7 +686,7 @@ export function buildCpuPlayers(count: number, startOrder: number, existingIds: 
       eliminated: false,
       hasTail: false,
       tailTime: 0,
-      cpuPersonality: CPU_PERSONALITY_LIST[i % CPU_PERSONALITY_LIST.length],
+      cpuPersonality: personality,
     });
   }
   return result;

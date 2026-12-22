@@ -205,6 +205,61 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [toastQueue]);
 
+  // Low-frequency mid-round Gemini strategy refresh (every 18s, max 3 updates/round, silent local fallback)
+  useEffect(() => {
+    if (screen !== 'playing' || paused) return;
+    const st = stateRef.current;
+    const isAuth = st.isSolo || st.isHost;
+    const hasCpu = st.players.some((p) => p.isCpu);
+    if (!isAuth || !hasCpu || !navigator.onLine) return;
+
+    let count = 0;
+    let activeController: AbortController | null = null;
+    const intervalId = window.setInterval(() => {
+      if (count >= 3 || !navigator.onLine) return;
+      const cur = stateRef.current;
+      const mg = lastMinigameRef.current;
+      if (!mg || !(cur.isSolo || cur.isHost)) return;
+      count += 1;
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+      fetch('/api/cpu-strategy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          minigameId: mg,
+          totalPlayers: cur.players.length,
+          difficulty: cur.hostSettings.cpuDifficulty,
+          roundNumber: cur.roundNumber,
+          archetypes: CPU_PERSONALITY_LIST,
+        }),
+      })
+        .then(async (res) => {
+          if (!res.ok) return null;
+          return (await res.json()) as { strategies?: Partial<Record<CpuPersonality, CpuStrategyHint>> };
+        })
+        .then((data) => {
+          if (data?.strategies) {
+            engineRef.current?.applyCpuStrategies(data.strategies);
+          }
+        })
+        .catch(() => {
+          // Graceful local preset fallback
+        })
+        .finally(() => {
+          window.clearTimeout(timeoutId);
+        });
+    }, 18_000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      activeController?.abort();
+    };
+  }, [screen, paused, roundNumber]);
+
   const commitAchievements = (next: AchievementStoreState, newlyUnlocked: AchievementDef[]) => {
     if (next === achStateRef.current && newlyUnlocked.length === 0) return;
     achStateRef.current = next;
@@ -302,7 +357,7 @@ export default function App() {
     const maxCpu = Math.max(0, Math.min(hs.cpuCount, hs.maxPlayers - humans.length));
     const existingIds = new Set(humans.map((h) => h.id));
     const maxOrder = humans.reduce((m, h) => Math.max(m, h.joinOrder), -1);
-    const cpus = buildCpuPlayers(maxCpu, maxOrder + 1, existingIds);
+    const cpus = buildCpuPlayers(maxCpu, maxOrder + 1, existingIds, hs.cpuPersonalityMode ?? 'balanced');
     return [...humans, ...cpus];
   };
 

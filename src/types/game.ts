@@ -43,6 +43,8 @@ export type CpuPersonality =
   | 'follower'
   | 'trickster';
 
+export type CpuPersonalityMode = 'balanced' | 'random' | CpuPersonality;
+
 export interface CpuStrategyHint {
   speedBonus: number;
   intelligenceDelta: number;
@@ -187,6 +189,7 @@ export interface HostSettings {
   totalRounds: number; // 1..7
   cpuCount: number; // 0..29 (human + cpu <= maxPlayers)
   cpuDifficulty: Difficulty;
+  cpuPersonalityMode?: CpuPersonalityMode;
   allowFreeChat: boolean;
   fallBehavior: FallBehavior;
   goalBehavior: GoalBehavior;
@@ -472,6 +475,7 @@ export const DEFAULT_HOST_SETTINGS: HostSettings = {
   totalRounds: 3,
   cpuCount: 7,
   cpuDifficulty: 'normal',
+  cpuPersonalityMode: 'balanced',
   allowFreeChat: true,
   fallBehavior: 'checkpoint',
   goalBehavior: 'spectate',

@@ -344,5 +344,13 @@ test('generateDoorMazeLayout is BFS-solvable using only open and real_door edges
   const cpus = buildCpuPlayers(12, 1, new Set(['host']));
   const personalities = new Set(cpus.map((c) => c.cpuPersonality).filter(Boolean));
   assert.deepEqual(personalities, new Set(['honor', 'rascal', 'clumsy', 'athlete', 'follower', 'trickster']));
-});
 
+  const allRascals = buildCpuPlayers(5, 1, new Set(['host']), 'rascal');
+  assert.equal(allRascals.every((c) => c.cpuPersonality === 'rascal'), true);
+
+  let idx = 0;
+  const detRng = () => [0, 0.2, 0.5, 0.8][idx++ % 4];
+  const randomCpus = buildCpuPlayers(4, 1, new Set(['host']), 'random', detRng);
+  assert.equal(randomCpus.length, 4);
+  assert.equal(randomCpus.every((c) => !!c.cpuPersonality), true);
+});

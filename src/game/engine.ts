@@ -88,6 +88,7 @@ interface ActorRuntime {
   aiWallBounceDir: number;
   postGoalTargetX?: number;
   postGoalTargetZ?: number;
+  postGoalArrived?: boolean;
 }
 
 interface ParticleSlot {
@@ -1480,18 +1481,28 @@ export class CampusRumbleEngine {
     let wantsDive = false;
     let wantsGrab = false;
 
-    if (actor.finished && category === 'race' && actor.postGoalTargetX !== undefined && actor.postGoalTargetZ !== undefined) {
+    if (
+      actor.finished &&
+      category === 'race' &&
+      !actor.postGoalArrived &&
+      actor.postGoalTargetX !== undefined &&
+      actor.postGoalTargetZ !== undefined
+    ) {
       // Auto-jog finished players into the safe area behind the goal arch so they never block runners
       const gx = actor.postGoalTargetX - actor.x;
       const gz = actor.postGoalTargetZ - actor.z;
       const gd = Math.hypot(gx, gz);
-      if (gd > 0.35) {
+      if (gd > 0.4) {
         moveX = (gx / gd) * 0.72;
         moveZ = (gz / gd) * 0.72;
       } else {
+        actor.postGoalArrived = true;
         moveX = 0;
         moveZ = 0;
       }
+    } else if (actor.finished && category === 'race' && actor.postGoalArrived && !(isLocal && this.hostSettings.goalBehavior === 'free_roam')) {
+      moveX = 0;
+      moveZ = 0;
     } else if (isLocal) {
       const b = this.controls.bindings;
       let inX = 0;
@@ -1970,6 +1981,7 @@ export class CampusRumbleEngine {
           const t = ((col + 0.5) / 7) * 2 - 1;
           actor.postGoalTargetX = g.centerX + t * span;
           actor.postGoalTargetZ = Math.max(this.course.boundsZMin + 1.0, g.lineZ - 4.2 - (row % 3) * 1.9);
+          actor.postGoalArrived = false;
           this.spawnBurst(actor.x, actor.y + 1.4, actor.z, 0xfacc15, 18);
           if (isLocal) this.sound.playGoal();
         }

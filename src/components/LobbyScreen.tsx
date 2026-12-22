@@ -2,6 +2,9 @@ import { useState } from 'react';
 import { ArrowLeft, Copy, Check, Send, Settings2, AlertTriangle } from 'lucide-react';
 import {
   ChatMessage,
+  CPU_PERSONALITY_LIST,
+  CPU_PERSONALITY_META,
+  CpuPersonalityMode,
   Difficulty,
   FallBehavior,
   GoalBehavior,
@@ -311,6 +314,29 @@ export function LobbyScreen({
               <option value="easy">やさしい</option>
               <option value="normal">ふつう</option>
               <option value="hard">つよい</option>
+            </select>
+          </label>
+
+          <label className="flex items-center justify-between text-xs font-bold">
+            <span>CPUの性格</span>
+            <select
+              aria-label="CPUの性格"
+              value={hostSettings.cpuPersonalityMode ?? 'balanced'}
+              onChange={(e) =>
+                onUpdateHostSettings({
+                  ...hostSettings,
+                  cpuPersonalityMode: e.target.value as CpuPersonalityMode,
+                })
+              }
+              className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold"
+            >
+              <option value="balanced">バランス配布</option>
+              <option value="random">ランダム</option>
+              {CPU_PERSONALITY_LIST.map((p) => (
+                <option key={p} value={p}>
+                  全員 {CPU_PERSONALITY_META[p].label}
+                </option>
+              ))}
             </select>
           </label>
 
