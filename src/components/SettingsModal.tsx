@@ -90,7 +90,7 @@ export function SettingsModal({ settings, sound, achievements, onChange, onClose
     >
       <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border-2 border-slate-200 bg-white text-slate-900 shadow-2xl animate-cr-pop">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+        <div className="shrink-0 flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <h2 className="text-xl font-extrabold tracking-tight text-slate-900">設定</h2>
           <button
             type="button"
@@ -103,7 +103,7 @@ export function SettingsModal({ settings, sound, achievements, onChange, onClose
         </div>
 
         {/* Tab Bar */}
-        <div className="flex gap-1 border-b border-slate-200 bg-slate-50 px-4 py-2 overflow-x-auto">
+        <div className="shrink-0 flex gap-1 border-b border-slate-200 bg-slate-50 px-4 py-2.5 overflow-x-auto">
           {(
             [
               { id: 'appearance', label: '見た目' },

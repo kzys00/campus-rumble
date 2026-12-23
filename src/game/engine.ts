@@ -982,42 +982,6 @@ export class CampusRumbleEngine {
       return;
     }
 
-    if (this.mode === 'podium') {
-      // Celebratory 3D victory podium: gentle orbit, cheering students, golden confetti
-      const angle = Math.sin(elapsed * 0.42) * 0.28;
-      this.camera.position.set(Math.sin(angle) * 11.4, 4.4 + Math.sin(elapsed * 0.7) * 0.28, Math.cos(angle) * 11.4);
-      this.camera.lookAt(0, 2.0, 0);
-
-      let rankIdx = 0;
-      this.actors.forEach((a) => {
-        const hop = rankIdx === 0 ? Math.abs(Math.sin(elapsed * 4.4)) * 0.42 : rankIdx < 3 ? Math.abs(Math.sin(elapsed * 3.6 + rankIdx)) * 0.22 : 0;
-        a.rig.root.position.set(a.x, a.y + hop, a.z);
-        animateStudentRig(a.rig, dt, {
-          speed: 0,
-          grounded: hop < 0.05,
-          diving: false,
-          grabbing: false,
-          seated: false,
-          hasTail: false,
-          emote: a.emote ?? 'cheer',
-          elapsed: elapsed + rankIdx * 0.5,
-          walkPhase: 0,
-          squashY: 1,
-        });
-        rankIdx += 1;
-      });
-
-      this.confettiTimer -= dt;
-      if (this.confettiTimer <= 0) {
-        this.confettiTimer = 0.42;
-        const colors = [0xfacc15, 0x38bdf8, 0xf472b6, 0x4ade80, 0xf97316, 0xffffff];
-        const col = colors[Math.floor(Math.random() * colors.length)];
-        this.spawnBurst((Math.random() - 0.5) * 9.5, 6.2 + Math.random() * 1.4, (Math.random() - 0.5) * 2.5, col, 6);
-      }
-      this.stepParticles(dt);
-      return;
-    }
-
     const isPreGo = this.previewPhase === 'preview' || this.previewPhase === 'countdown';
     if (code === b.jump && !this.keys.has(code) && !isPreGo) {
       const me = this.actors.get(this.localPlayerId);
@@ -1145,6 +1109,42 @@ export class CampusRumbleEngine {
           squashY: 1,
         });
       });
+      return;
+    }
+
+    if (this.mode === 'podium') {
+      // Celebratory 3D victory podium: gentle orbit, cheering students, golden confetti
+      const angle = Math.sin(elapsed * 0.42) * 0.28;
+      this.camera.position.set(Math.sin(angle) * 11.4, 4.4 + Math.sin(elapsed * 0.7) * 0.28, Math.cos(angle) * 11.4);
+      this.camera.lookAt(0, 2.0, 0);
+
+      let rankIdx = 0;
+      this.actors.forEach((a) => {
+        const hop = rankIdx === 0 ? Math.abs(Math.sin(elapsed * 4.4)) * 0.42 : rankIdx < 3 ? Math.abs(Math.sin(elapsed * 3.6 + rankIdx)) * 0.22 : 0;
+        a.rig.root.position.set(a.x, a.y + hop, a.z);
+        animateStudentRig(a.rig, dt, {
+          speed: 0,
+          grounded: hop < 0.05,
+          diving: false,
+          grabbing: false,
+          seated: false,
+          hasTail: false,
+          emote: a.emote ?? 'cheer',
+          elapsed: elapsed + rankIdx * 0.5,
+          walkPhase: 0,
+          squashY: 1,
+        });
+        rankIdx += 1;
+      });
+
+      this.confettiTimer -= dt;
+      if (this.confettiTimer <= 0) {
+        this.confettiTimer = 0.42;
+        const colors = [0xfacc15, 0x38bdf8, 0xf472b6, 0x4ade80, 0xf97316, 0xffffff];
+        const col = colors[Math.floor(Math.random() * colors.length)];
+        this.spawnBurst((Math.random() - 0.5) * 9.5, 6.2 + Math.random() * 1.4, (Math.random() - 0.5) * 2.5, col, 6);
+      }
+      this.stepParticles(dt);
       return;
     }
 

@@ -19,6 +19,7 @@ import {
   SolidBox,
   SolidCylinder,
 } from './rules';
+import { buildExtraMinigameCourse, EXTRA_MINIGAME_IDS } from './extraCourses';
 
 export interface PlatformBox {
   minX: number;
@@ -44,10 +45,48 @@ export interface PlatformBox {
   hexX?: number;
   hexZ?: number;
   hexRadius?: number;
+  isSeesaw?: boolean;
+  seesawPivotX?: number;
+  seesawHalfW?: number;
+  seesawTilt?: number;
+  seesawGroup?: THREE.Group;
+  isSlippery?: boolean;
+  isWobbly?: boolean;
+  isBalloon?: boolean;
+  isMemoryTile?: boolean;
+  memoryItemIdx?: number;
+}
+
+export interface ChairSlot {
+  x: number;
+  y: number;
+  z: number;
+  mesh: THREE.Group;
+  occupiedBy: string | null;
+  active: boolean;
+}
+
+export interface ScoreHoop {
+  x: number;
+  y: number;
+  z: number;
+  points: number;
+  radius: number;
+  cooldown: number;
+  mesh: THREE.Mesh;
+}
+
+export interface TamaireBall {
+  x: number;
+  y: number;
+  z: number;
+  active: boolean;
+  respawnTimer: number;
+  mesh: THREE.Mesh;
 }
 
 export interface MovingHazard {
-  kind: 'giant_ball' | 'spinner' | 'jump_bar' | 'fan_zone' | 'door' | 'pusher';
+  kind: 'giant_ball' | 'spinner' | 'jump_bar' | 'fan_zone' | 'door' | 'pusher' | 'hula_ring' | 'dodge_ball';
   mesh: THREE.Object3D;
   x: number;
   y: number;
@@ -114,6 +153,13 @@ export interface BuiltCourse {
   chalkboardMesh?: THREE.Mesh;
   chalkboardTextures?: THREE.CanvasTexture[];
   colorCount?: number;
+  chairs?: ChairSlot[];
+  hoops?: ScoreHoop[];
+  tamaireBalls?: TamaireBall[];
+  basketPos?: THREE.Vector3;
+  captureZoneRadius?: number;
+  captureZoneMesh?: THREE.Mesh;
+  isSlipperyCourse?: boolean;
   disposables: Array<{ dispose: () => void }>;
   groundHeightAt: (x: number, z: number, playerY: number) => { y: number; platform: PlatformBox | null };
 }
@@ -875,43 +921,42 @@ export function buildTitleCourtyard(anisotropy: number): THREE.Group {
 /**
  * 4x5 Japanese classroom lobby (20 desks & chairs).
  * Camera is fixed at +Z looking directly at the front of the chairs.
- * Seating starts at top-right (row 0, col 4).
+ * Seating starts at top-right (row 0, col 5) for 5x6 (30 seats).
  */
 export function buildClassroomLobby(anisotropy: number): THREE.Group {
   const group = new THREE.Group();
   const woodTex = createWoodFloorTexture(anisotropy);
-  woodTex.repeat.set(6, 5);
+  woodTex.repeat.set(7, 6);
 
-  // Wooden floor
+  // Wooden floor (expanded for 5x6 = 30 desks)
   const floor = new THREE.Mesh(
-    new THREE.BoxGeometry(20, 0.3, 18),
+    new THREE.BoxGeometry(24, 0.3, 21),
     new THREE.MeshStandardMaterial({ color: 0xffffff, map: woodTex, roughness: 0.65 })
   );
   floor.position.y = -0.15;
   floor.receiveShadow = true;
   group.add(floor);
 
-  // Walls (soft warm cream Japanese classroom)
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xf6f1e4, roughness: 0.88 });
   const wainscotMat = new THREE.MeshStandardMaterial({ color: 0xc8a97e, roughness: 0.72 });
 
-  // Back wall (behind the students, visible behind the 4x5 desks!)
-  const backWall = new THREE.Mesh(new THREE.BoxGeometry(20, 8.5, 0.4), wallMat);
-  backWall.position.set(0, 4.1, -6.4);
+  // Back wall behind the 5x6 desks
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(24, 9.2, 0.4), wallMat);
+  backWall.position.set(0, 4.4, -7.2);
   backWall.receiveShadow = true;
   group.add(backWall);
 
-  const backTrim = new THREE.Mesh(new THREE.BoxGeometry(20, 1.8, 0.46), wainscotMat);
-  backTrim.position.set(0, 0.9, -6.36);
+  const backTrim = new THREE.Mesh(new THREE.BoxGeometry(24, 1.8, 0.46), wainscotMat);
+  backTrim.position.set(0, 0.9, -7.16);
   group.add(backTrim);
 
-  // Large classroom chalkboard on the back wall for atmosphere
-  const boardTex = createChalkboardTexture('Campus Rumble', '体育祭ロビー · 20席 (4×5)', '#225243');
+  // Large classroom chalkboard on the back wall
+  const boardTex = createChalkboardTexture('Campus Rumble', '体育祭ロビー · 30席 (5×6)', '#225243');
   const board = new THREE.Mesh(
-    new THREE.BoxGeometry(9.6, 3.2, 0.18),
+    new THREE.BoxGeometry(10.8, 3.2, 0.18),
     new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.85 })
   );
-  board.position.set(0, 3.6, -6.12);
+  board.position.set(0, 3.9, -6.92);
   group.add(board);
 
   // School clock above chalkboard
@@ -920,12 +965,12 @@ export function buildClassroomLobby(anisotropy: number): THREE.Group {
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 })
   );
   clock.rotation.x = Math.PI / 2;
-  clock.position.set(0, 5.95, -6.1);
+  clock.position.set(0, 6.25, -6.9);
   group.add(clock);
 
   // Left wall with sunny classroom windows
-  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 8.5, 18), wallMat);
-  leftWall.position.set(-9.2, 4.1, 0);
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 9.2, 21), wallMat);
+  leftWall.position.set(-10.8, 4.4, 0);
   group.add(leftWall);
   const winGlowMat = new THREE.MeshStandardMaterial({
     color: 0xdcf2ff,
@@ -933,42 +978,40 @@ export function buildClassroomLobby(anisotropy: number): THREE.Group {
     emissiveIntensity: 0.55,
     roughness: 0.15,
   });
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     const w = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.6, 3.4), winGlowMat);
-    w.position.set(-8.92, 3.6, -3.5 + i * 4.2);
+    w.position.set(-10.52, 3.8, -4.6 + i * 4.1);
     group.add(w);
   }
 
-  // Right wall with posters & door frame
-  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 8.5, 18), wallMat);
-  rightWall.position.set(9.2, 4.1, 0);
+  // Right wall with wainscot
+  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 9.2, 21), wallMat);
+  rightWall.position.set(10.8, 4.4, 0);
   group.add(rightWall);
-  const rightTrim = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.8, 18), wainscotMat);
-  rightTrim.position.set(9.16, 0.9, 0);
+  const rightTrim = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.8, 21), wainscotMat);
+  rightTrim.position.set(10.76, 0.9, 0);
   group.add(rightTrim);
 
-  // Colorful pennant across top of back wall
-  addFestiveBunting(group, -5.2, 16, 5.8);
+  addFestiveBunting(group, -6.1, 19, 6.1);
 
-  // 4x5 Desks and Chairs (shared geometries & materials)
-  const deskTopGeo = new THREE.BoxGeometry(1.5, 0.09, 0.95);
-  const deskBoxGeo = new THREE.BoxGeometry(1.36, 0.2, 0.8);
-  const legGeo = new THREE.CylinderGeometry(0.035, 0.035, 1.05, 6);
-  const seatGeo = new THREE.BoxGeometry(0.92, 0.08, 0.86);
-  const backrestGeo = new THREE.BoxGeometry(0.92, 0.52, 0.08);
-  const chairLegGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.6, 6);
+  // 5x6 Desks and Chairs (30 seats)
+  const deskTopGeo = new THREE.BoxGeometry(1.38, 0.09, 0.88);
+  const deskBoxGeo = new THREE.BoxGeometry(1.24, 0.2, 0.74);
+  const legGeo = new THREE.CylinderGeometry(0.032, 0.032, 1.05, 6);
+  const seatGeo = new THREE.BoxGeometry(0.84, 0.08, 0.78);
+  const backrestGeo = new THREE.BoxGeometry(0.84, 0.5, 0.08);
+  const chairLegGeo = new THREE.CylinderGeometry(0.028, 0.028, 0.6, 6);
 
   const deskWoodMat = new THREE.MeshStandardMaterial({ color: 0xdfb982, roughness: 0.58 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.35, metalness: 0.65 });
   const chairWoodMat = new THREE.MeshStandardMaterial({ color: 0xd4a46a, roughness: 0.62 });
 
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 30; i++) {
     const seat = getClassroomSeatTransform(i);
     const deskSet = new THREE.Group();
     deskSet.position.set(seat.x, 0, seat.z);
 
-    // Desk sits slightly in front of student (+Z toward camera)
-    const deskZ = 0.72;
+    const deskZ = 0.68;
     const top = new THREE.Mesh(deskTopGeo, deskWoodMat);
     top.position.set(0, 0.88, deskZ);
     top.castShadow = true;
@@ -977,7 +1020,7 @@ export function buildClassroomLobby(anisotropy: number): THREE.Group {
     box.position.set(0, 0.74, deskZ);
     deskSet.add(top, box);
 
-    [[-0.65, deskZ - 0.36], [0.65, deskZ - 0.36], [-0.65, deskZ + 0.36], [0.65, deskZ + 0.36]].forEach(
+    [[-0.58, deskZ - 0.32], [0.58, deskZ - 0.32], [-0.58, deskZ + 0.32], [0.58, deskZ + 0.32]].forEach(
       ([lx, lz]) => {
         const l = new THREE.Mesh(legGeo, steelMat);
         l.position.set(lx, 0.42, lz);
@@ -986,14 +1029,13 @@ export function buildClassroomLobby(anisotropy: number): THREE.Group {
       }
     );
 
-    // Chair directly at seat origin facing +Z
     const chairSeat = new THREE.Mesh(seatGeo, chairWoodMat);
     chairSeat.position.set(0, 0.58, 0);
     chairSeat.castShadow = true;
     const back = new THREE.Mesh(backrestGeo, chairWoodMat);
-    back.position.set(0, 1.02, -0.4);
+    back.position.set(0, 1.0, -0.36);
     deskSet.add(chairSeat, back);
-    [[-0.38, -0.35], [0.38, -0.35], [-0.38, 0.35], [0.38, 0.35]].forEach(([cx, cz]) => {
+    [[-0.35, -0.32], [0.35, -0.32], [-0.35, 0.32], [0.35, 0.32]].forEach(([cx, cz]) => {
       const cl = new THREE.Mesh(chairLegGeo, steelMat);
       cl.position.set(cx, 0.3, cz);
       deskSet.add(cl);
@@ -1005,12 +1047,92 @@ export function buildClassroomLobby(anisotropy: number): THREE.Group {
   return group;
 }
 
+/**
+ * Celebratory 3D victory podium scene with gold/silver/bronze tiers.
+ */
+export function buildPodiumScene(anisotropy: number): THREE.Group {
+  const group = new THREE.Group();
+
+  const floorTex = createCheckerTexture('#f8fafc', '#e2e8f0', anisotropy);
+  floorTex.repeat.set(8, 8);
+  const floor = new THREE.Mesh(
+    new THREE.CylinderGeometry(16, 16, 0.25, 48),
+    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.48 })
+  );
+  floor.position.y = -0.12;
+  floor.receiveShadow = true;
+  group.add(floor);
+
+  // Red carpet runner
+  const carpet = new THREE.Mesh(
+    new THREE.BoxGeometry(11.5, 0.06, 6.2),
+    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.72 })
+  );
+  carpet.position.set(0, 0.03, 0.6);
+  carpet.receiveShadow = true;
+  group.add(carpet);
+
+  const whiteTrimMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+  const makeTier = (x: number, h: number, color: number, rankNum: string) => {
+    const tier = new THREE.Group();
+    tier.position.set(x, 0, 0);
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(2.85, h, 2.35),
+      new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.25 })
+    );
+    body.position.y = h / 2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(3.05, 0.16, 2.55), whiteTrimMat);
+    cap.position.y = h;
+    cap.receiveShadow = true;
+
+    const badgeTex = createChalkboardTexture(rankNum, 'RANK', '#0f172a');
+    const badge = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, Math.min(0.9, h * 0.6), 0.06),
+      new THREE.MeshStandardMaterial({ map: badgeTex, roughness: 0.4 })
+    );
+    badge.position.set(0, h * 0.55, 1.19);
+    tier.add(body, cap, badge);
+    group.add(tier);
+  };
+
+  // Top heights match engine.ts enterPodiumScene: 2.28 / 1.53 / 1.03
+  makeTier(0, 2.2, 0xfacc15, '1位');
+  makeTier(-3.15, 1.45, 0xcbd5e1, '2位');
+  makeTier(3.15, 0.95, 0xd97706, '3位');
+
+  // Festive backdrop arch & bunting
+  const boardTex = createChalkboardTexture('おめでとう！', '体育祭 総合ランキング 表彰式', '#1e3a5f');
+  const backdrop = new THREE.Mesh(
+    new THREE.BoxGeometry(12.2, 3.8, 0.28),
+    new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.6 })
+  );
+  backdrop.position.set(0, 4.9, -4.4);
+  backdrop.castShadow = true;
+  group.add(backdrop);
+
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
+  [-6.2, 6.2].forEach((px) => {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 7.2, 12), pillarMat);
+    p.position.set(px, 3.6, -4.4);
+    p.castShadow = true;
+    group.add(p);
+  });
+
+  addFestiveBunting(group, -2.5, 14, 6.4);
+  return group;
+}
+
 export function buildMinigameCourse(
   id: MinigameId,
   seed: number,
   anisotropy: number,
   totalPlayers = 12
 ): BuiltCourse {
+  if (EXTRA_MINIGAME_IDS.has(id)) {
+    return buildExtraMinigameCourse(id, seed, anisotropy, totalPlayers);
+  }
   const scale = computeCourseScaleProfile(totalPlayers);
   const group = new THREE.Group();
   const platforms: PlatformBox[] = [];

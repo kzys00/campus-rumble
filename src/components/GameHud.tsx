@@ -143,7 +143,7 @@ export function GameHud({
       {hud.bannerText && (
         <div
           className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 ${
-            hud.safeColorLabel ? 'top-36' : 'top-24'
+            hud.safeColorLabel || hud.promptLabel || hud.musicActive !== undefined ? 'top-36' : 'top-24'
           }`}
         >
           <div className="rounded-3xl border-4 border-white bg-slate-900/86 px-7 py-2.5 text-center text-2xl sm:text-3xl font-black tracking-wide text-amber-300 shadow-2xl whitespace-nowrap">

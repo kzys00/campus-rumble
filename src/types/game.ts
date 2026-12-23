@@ -15,7 +15,32 @@ export type HeadAccessory =
   | 'hairpin'
   | 'none';
 
-export type BodyType = 'blazer' | 'sailor' | 'gakuran' | 'gym';
+export type HairStyle =
+  | 'short'
+  | 'bob'
+  | 'twintails'
+  | 'ponytail'
+  | 'two_block'
+  | 'mash'
+  | 'curly'
+  | 'long'
+  | 'buzz';
+
+export type ShoeStyle = 'uwabaki' | 'sneaker';
+export type BackAccessory = 'none' | 'backpack' | 'randoseru' | 'school_bag';
+export type NameTagStyle = 'none' | 'nameplate' | 'armband';
+export type BottomHalfElimRule = 'off' | '2' | '3';
+
+export type BodyType =
+  | 'blazer'
+  | 'blazer_open'
+  | 'sailor'
+  | 'gakuran'
+  | 'gym'
+  | 'jersey'
+  | 'vest'
+  | 'festival_tee'
+  | 'happi';
 
 export type MinigameId =
   | 'giant_ball'
@@ -24,14 +49,34 @@ export type MinigameId =
   | 'jump_rope'
   | 'vanishing_floor'
   | 'color_floor'
-  | 'tail_tag';
+  | 'tail_tag'
+  | 'seesaw_court'
+  | 'blackboard_sprint'
+  | 'slippery_hallway'
+  | 'hula_relay'
+  | 'dodgeball_cannon'
+  | 'wobbly_desks'
+  | 'musical_chairs'
+  | 'area_tug'
+  | 'hoop_jump'
+  | 'tamaire_dash'
+  | 'memory_catch'
+  | 'balloon_pop'
+  | 'summit_flag';
 
-export type MinigameCategory = 'race' | 'survival' | 'battle';
+export type MinigameCategory = 'race' | 'survival' | 'battle' | 'score';
 
-export type Difficulty = 'easy' | 'normal' | 'hard';
+export type Difficulty = 'easy' | 'normal' | 'hard' | 'oni';
 export type RuleMode = 'standard' | 'race_only' | 'survival_only';
 export type FallBehavior = 'checkpoint' | 'start';
 export type GoalBehavior = 'spectate' | 'free_roam';
+
+export const DIFFICULTY_META: Record<Difficulty, { label: string; desc: string }> = {
+  easy: { label: 'やさしい', desc: '反応がゆったりで初心者向け' },
+  normal: { label: 'ふつう', desc: 'ほどよい手ごたえの標準設定' },
+  hard: { label: 'むずかしい', desc: 'ギミック回避と妨害が鋭い' },
+  oni: { label: 'おに', desc: '超反応・高精度の最難関CPU' },
+};
 
 export type EmoteId = 'wave' | 'cheer' | 'laugh' | 'cry' | 'shock' | 'salute';
 
@@ -134,6 +179,12 @@ export interface AppearanceConfig {
   headAccessory: HeadAccessory;
   bodyType: BodyType;
   color: string;
+  hairStyle?: HairStyle;
+  hairColor?: string;
+  uniformColor?: string;
+  shoeStyle?: ShoeStyle;
+  backAccessory?: BackAccessory;
+  nameTag?: NameTagStyle;
 }
 
 export interface KeyBindings {
@@ -186,10 +237,11 @@ export interface UserSettings {
 export interface HostSettings {
   maxPlayers: number; // 1..30 (total human + CPU <= 30, humans <= 15)
   ruleMode: RuleMode;
-  totalRounds: number; // 1..7
+  totalRounds: number; // 1..20
   cpuCount: number; // 0..29 (human + cpu <= maxPlayers)
   cpuDifficulty: Difficulty;
   cpuPersonalityMode?: CpuPersonalityMode;
+  bottomHalfElimRule?: BottomHalfElimRule;
   allowFreeChat: boolean;
   fallBehavior: FallBehavior;
   goalBehavior: GoalBehavior;
@@ -211,6 +263,8 @@ export interface PlayerInfo {
   hasTail: boolean;
   tailTime: number;
   cpuPersonality?: CpuPersonality;
+  strikeCount?: number;
+  outOfTournament?: boolean;
 }
 
 export interface PlayerPoseState {
@@ -284,6 +338,13 @@ export interface HudSnapshot {
   safeColorHex?: string;
   safeColorMark?: string;
   safeColorCountdown?: number;
+  myMiniScore?: number;
+  carryingBall?: boolean;
+  musicActive?: boolean;
+  chairsLeft?: number;
+  promptLabel?: string;
+  promptMark?: string;
+  promptHex?: string;
   roundNumber: number;
   totalRounds: number;
   minigameId: MinigameId;
@@ -331,6 +392,10 @@ export interface RoundResultEntry {
   totalScore: number;
   statusText: string;
   cpuPersonality?: CpuPersonality;
+  appearance?: AppearanceConfig;
+  strikeCount?: number;
+  eliminatedThisRound?: boolean;
+  isOutOfTournament?: boolean;
 }
 
 export const HEAD_ACCESSORY_OPTIONS: Array<{ id: HeadAccessory; label: string }> = [
@@ -342,11 +407,68 @@ export const HEAD_ACCESSORY_OPTIONS: Array<{ id: HeadAccessory; label: string }>
   { id: 'none', label: 'なし' },
 ];
 
+export const HAIR_STYLE_OPTIONS: Array<{ id: HairStyle; label: string }> = [
+  { id: 'short', label: 'ショート' },
+  { id: 'bob', label: 'ボブ' },
+  { id: 'twintails', label: 'ツインテール' },
+  { id: 'ponytail', label: 'ポニーテール' },
+  { id: 'two_block', label: 'ツーブロック' },
+  { id: 'mash', label: 'マッシュ' },
+  { id: 'curly', label: 'くせ毛' },
+  { id: 'long', label: 'ロング' },
+  { id: 'buzz', label: 'スポーツ刈り' },
+];
+
+export const HAIR_COLOR_SWATCHES: Array<{ hex: string; label: string }> = [
+  { hex: '#3b2c26', label: 'ダークブラウン' },
+  { hex: '#1e1b18', label: '黒髪' },
+  { hex: '#7c4a2d', label: 'チェスナット' },
+  { hex: '#d4a359', label: 'ハニーブロンド' },
+  { hex: '#c04851', label: 'ルビーレッド' },
+  { hex: '#3b5998', label: 'インディゴ' },
+  { hex: '#94a3b8', label: 'シルバー' },
+  { hex: '#db7093', label: 'チェリーピンク' },
+];
+
+export const UNIFORM_COLOR_SWATCHES: Array<{ hex: string; label: string }> = [
+  { hex: '', label: 'おまかせ' },
+  { hex: '#1e3a5f', label: 'ネイビー' },
+  { hex: '#1f2937', label: 'チャコール' },
+  { hex: '#4b5563', label: 'グレー' },
+  { hex: '#6d4c41', label: 'キャメル茶' },
+  { hex: '#f8fafc', label: 'オフホワイト' },
+  { hex: '#991b1b', label: 'エンジ' },
+  { hex: '#14532d', label: 'フォレスト' },
+];
+
+export const SHOE_STYLE_OPTIONS: Array<{ id: ShoeStyle; label: string }> = [
+  { id: 'uwabaki', label: '上履き' },
+  { id: 'sneaker', label: 'スニーカー' },
+];
+
+export const BACK_ACCESSORY_OPTIONS: Array<{ id: BackAccessory; label: string }> = [
+  { id: 'none', label: 'なし' },
+  { id: 'backpack', label: 'リュック' },
+  { id: 'randoseru', label: 'ランドセル' },
+  { id: 'school_bag', label: 'スクールバッグ' },
+];
+
+export const NAME_TAG_OPTIONS: Array<{ id: NameTagStyle; label: string }> = [
+  { id: 'none', label: 'なし' },
+  { id: 'nameplate', label: '名札' },
+  { id: 'armband', label: '腕章' },
+];
+
 export const BODY_TYPE_OPTIONS: Array<{ id: BodyType; label: string; sub: string }> = [
-  { id: 'blazer', label: 'ブレザー', sub: '王道スクールスタイル' },
+  { id: 'blazer', label: 'ブレザー(閉)', sub: 'きっちり王道スタイル' },
+  { id: 'blazer_open', label: 'ブレザー(開)', sub: 'ラフな着崩しスタイル' },
   { id: 'sailor', label: 'セーラー服', sub: 'リボンカラー連動' },
   { id: 'gakuran', label: '学ラン', sub: '金ボタンと詰襟' },
-  { id: 'gym', label: '体操服', sub: 'ライン＆鉢巻き連動' },
+  { id: 'gym', label: '体操服', sub: '半袖ライン＆鉢巻き連動' },
+  { id: 'jersey', label: '長袖ジャージ', sub: 'スポーティな袖ライン' },
+  { id: 'vest', label: 'ベスト重ね着', sub: 'シャツ＋ニットベスト' },
+  { id: 'festival_tee', label: '文化祭Tシャツ', sub: 'おそろいクラスT風' },
+  { id: 'happi', label: '応援団ハッピ', sub: '祭りの法被＆帯アクセント' },
 ];
 
 export const COLOR_SWATCHES: Array<{ hex: string; label: string }> = [
@@ -442,6 +564,123 @@ export const MINIGAMES: MinigameDef[] = [
     accentColor: '#f97316',
     goalHint: '終了時にしっぽ保持＆保持時間が長いほど高得点',
   },
+  {
+    id: 'seesaw_court',
+    name: 'シーソー渡りコート',
+    shortDesc: '体重で傾く巨大シーソー橋を渡り切れ！',
+    category: 'race',
+    durationSec: 55,
+    accentColor: '#0284c7',
+    goalHint: '傾きを見極めてバランスよくゴール門を目指そう',
+  },
+  {
+    id: 'blackboard_sprint',
+    name: '黒板消しダッシュ',
+    shortDesc: '横移動する黒板消しトラップをかいくぐれ！',
+    category: 'race',
+    durationSec: 55,
+    accentColor: '#16a34a',
+    goalHint: '押し出しバーの隙間を抜けてゴールしよう',
+  },
+  {
+    id: 'slippery_hallway',
+    name: 'つるつる廊下スライダー',
+    shortDesc: 'ワックス掛けした廊下で加速＆カーブを制覇！',
+    category: 'race',
+    durationSec: 50,
+    accentColor: '#06b6d4',
+    goalHint: '滑る床の慣性を読んでゴールへ駆け抜けよう',
+  },
+  {
+    id: 'hula_relay',
+    name: 'フラフープ障害物リレー',
+    shortDesc: '回転リングとハードルを飛び越えて走れ！',
+    category: 'race',
+    durationSec: 55,
+    accentColor: '#ec4899',
+    goalHint: 'タイミングよくジャンプ＆ダイブで突破しよう',
+  },
+  {
+    id: 'dodgeball_cannon',
+    name: 'ドッジボール回避アリーナ',
+    shortDesc: '四方から飛ぶ巨大ボールを避けて生き残れ！',
+    category: 'survival',
+    durationSec: 45,
+    accentColor: '#dc2626',
+    goalHint: 'ボールの弾道を見て最後までコートに残ろう',
+  },
+  {
+    id: 'wobbly_desks',
+    name: 'ぐらぐら机タワー',
+    shortDesc: '乗ると落ちる机の上を渡り歩いてサバイバル！',
+    category: 'survival',
+    durationSec: 50,
+    accentColor: '#b45309',
+    goalHint: '落ちない机を探して動き続けよう',
+  },
+  {
+    id: 'musical_chairs',
+    name: 'イス取りロワイヤル',
+    shortDesc: '音楽が止まったら光るイスへ飛び込め！',
+    category: 'survival',
+    durationSec: 55,
+    accentColor: '#eab308',
+    goalHint: '音楽停止の合図で空いているイスに着席しよう',
+  },
+  {
+    id: 'area_tug',
+    name: '陣取りサークル合戦',
+    shortDesc: '中央の陣地を守ってポイントを重ねろ！',
+    category: 'score',
+    durationSec: 45,
+    accentColor: '#7c3aed',
+    goalHint: '光る円内に滞在するとポイントがどんどん加算',
+  },
+  {
+    id: 'hoop_jump',
+    name: 'ジャンプフープ得点戦',
+    shortDesc: '宙に浮かぶリングをくぐってスコア稼ぎ！',
+    category: 'score',
+    durationSec: 45,
+    accentColor: '#2563eb',
+    goalHint: '金リングは3点！たくさんくぐって高得点を目指そう',
+  },
+  {
+    id: 'tamaire_dash',
+    name: '玉入れダッシュ',
+    shortDesc: '紅白玉を拾って中央のカゴへ運び込め！',
+    category: 'score',
+    durationSec: 50,
+    accentColor: '#f43f5e',
+    goalHint: '床の玉に触れて拾い、中央のカゴへダッシュ',
+  },
+  {
+    id: 'memory_catch',
+    name: 'パネルおぼえゲーム',
+    shortDesc: '黒板のお題と同じ絵柄タイルへ駆け込め！',
+    category: 'survival',
+    durationSec: 50,
+    accentColor: '#0d9488',
+    goalHint: 'お題以外のパネルは消えて落下！素早く移動しよう',
+  },
+  {
+    id: 'balloon_pop',
+    name: 'バルーンフロア崩し',
+    shortDesc: '乗ると割れる風船床で最後の一人になれ！',
+    category: 'survival',
+    durationSec: 45,
+    accentColor: '#e879f9',
+    goalHint: '割れかけた風船から素早く飛び移ろう',
+  },
+  {
+    id: 'summit_flag',
+    name: '山頂フラッグ争奪レース',
+    shortDesc: 'らせん状の登り坂を駆け上がり頂上の旗を掴め！',
+    category: 'race',
+    durationSec: 60,
+    accentColor: '#f59e0b',
+    goalHint: '回転バーを避けて最上段のゴール門を目指そう',
+  },
 ];
 
 export const COLOR_FLOOR_PALETTE = [
@@ -451,6 +690,15 @@ export const COLOR_FLOOR_PALETTE = [
   { key: 'green', label: '緑', mark: '◆', hex: '#22c55e' },
   { key: 'purple', label: '紫', mark: '★', hex: '#9333ea' },
   { key: 'orange', label: '橙', mark: '＋', hex: '#f97316' },
+] as const;
+
+export const MEMORY_CATCH_ITEMS = [
+  { key: 'apple', label: 'りんご', mark: '🍎', hex: '#ef4444' },
+  { key: 'note', label: 'おんぷ', mark: '♪', hex: '#3b82f6' },
+  { key: 'star', label: 'スター', mark: '★', hex: '#eab308' },
+  { key: 'clover', label: 'クローバー', mark: '♣', hex: '#22c55e' },
+  { key: 'heart', label: 'ハート', mark: '♥', hex: '#ec4899' },
+  { key: 'book', label: 'ノート', mark: '■', hex: '#8b5cf6' },
 ] as const;
 
 export const DEFAULT_KEY_BINDINGS: KeyBindings = {
@@ -476,6 +724,7 @@ export const DEFAULT_HOST_SETTINGS: HostSettings = {
   cpuCount: 7,
   cpuDifficulty: 'normal',
   cpuPersonalityMode: 'balanced',
+  bottomHalfElimRule: 'off',
   allowFreeChat: true,
   fallBehavior: 'checkpoint',
   goalBehavior: 'spectate',
@@ -488,6 +737,12 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
     headAccessory: 'kouhaku_cap',
     bodyType: 'blazer',
     color: '#ef4444',
+    hairStyle: 'short',
+    hairColor: '#3b2c26',
+    uniformColor: '',
+    shoeStyle: 'uwabaki',
+    backAccessory: 'none',
+    nameTag: 'none',
   },
   controls: {
     bindings: { ...DEFAULT_KEY_BINDINGS },

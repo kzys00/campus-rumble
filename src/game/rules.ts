@@ -1,20 +1,28 @@
 import {
   AppearanceConfig,
+  BACK_ACCESSORY_OPTIONS,
+  BODY_TYPE_OPTIONS,
+  BottomHalfElimRule,
+  COLOR_SWATCHES,
   CPU_NAMES,
   CPU_PERSONALITY_LIST,
   CpuPersonality,
   CpuPersonalityMode,
-  COLOR_SWATCHES,
+  DEFAULT_USER_SETTINGS,
+  Difficulty,
+  HAIR_COLOR_SWATCHES,
+  HAIR_STYLE_OPTIONS,
   HEAD_ACCESSORY_OPTIONS,
-  BODY_TYPE_OPTIONS,
   MINIGAMES,
+  MinigameCategory,
   MinigameId,
+  NAME_TAG_OPTIONS,
   PlayerInfo,
   RoundResultEntry,
   RuleMode,
+  SHOE_STYLE_OPTIONS,
   SkyEnvironment,
   UserSettings,
-  DEFAULT_USER_SETTINGS,
 } from '../types/game';
 
 /** Unambiguous characters for 6-digit room codes (excludes O, 0, I, 1, L). */
@@ -74,17 +82,22 @@ export interface RoundPerformanceInput {
   progressZ: number;
   hasTail: boolean;
   tailTime: number;
+  miniScore?: number;
   cpuPersonality?: CpuPersonality;
+  isOutOfTournament?: boolean;
 }
 
 /**
  * Ranks players for a round and awards points according to category.
  */
 export function rankAndScoreRound(
-  category: 'race' | 'survival' | 'battle',
+  category: MinigameCategory,
   entries: RoundPerformanceInput[]
 ): RoundResultEntry[] {
   const sorted = [...entries].sort((a, b) => {
+    if (Boolean(a.isOutOfTournament) !== Boolean(b.isOutOfTournament)) {
+      return a.isOutOfTournament ? 1 : -1;
+    }
     if (category === 'race') {
       if (a.finished !== b.finished) return a.finished ? -1 : 1;
       if (a.finished && b.finished) return a.finishTime - b.finishTime;
@@ -94,6 +107,9 @@ export function rankAndScoreRound(
       if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
       return b.survivalTime - a.survivalTime;
     }
+    if (category === 'score') {
+      return (b.miniScore ?? 0) - (a.miniScore ?? 0);
+    }
     // battle (tail_tag)
     if (a.hasTail !== b.hasTail) return a.hasTail ? -1 : 1;
     return b.tailTime - a.tailTime;
@@ -101,12 +117,16 @@ export function rankAndScoreRound(
 
   return sorted.map((entry, idx) => {
     const rank = idx + 1;
-    const awarded = calculateRoundPoints(rank);
+    const awarded = entry.isOutOfTournament ? 0 : calculateRoundPoints(rank);
     let statusText = '';
-    if (category === 'race') {
+    if (entry.isOutOfTournament) {
+      statusText = '敗退済み';
+    } else if (category === 'race') {
       statusText = entry.finished ? `ゴール (${entry.finishTime.toFixed(1)}秒)` : 'タイムアップ';
     } else if (category === 'survival') {
       statusText = entry.eliminated ? `脱落 (${entry.survivalTime.toFixed(1)}秒)` : '生存！';
+    } else if (category === 'score') {
+      statusText = `${Math.floor(entry.miniScore ?? 0)}pt`;
     } else {
       statusText = `${entry.hasTail ? 'しっぽ保持 ' : ''}${entry.tailTime.toFixed(1)}秒`;
     }
@@ -120,24 +140,33 @@ export function rankAndScoreRound(
       totalScore: entry.previousScore + awarded,
       statusText,
       cpuPersonality: entry.cpuPersonality,
+      isOutOfTournament: entry.isOutOfTournament,
     };
   });
 }
 
 /**
- * Selects next minigame obeying ruleMode and never picking previousId twice in a row.
+ * Selects next minigame obeying ruleMode, avoiding previousId consecutively,
+ * and avoiding already-played maps in excludeIds when unused options exist.
  */
 export function pickNextMinigame(
   ruleMode: RuleMode,
   previousId: MinigameId | null,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  excludeIds?: Set<MinigameId>
 ): MinigameId {
-  let pool = MINIGAMES.filter((m) => {
+  let basePool = MINIGAMES.filter((m) => {
     if (ruleMode === 'race_only') return m.category === 'race';
-    if (ruleMode === 'survival_only') return m.category === 'survival' || m.category === 'battle';
+    if (ruleMode === 'survival_only') return m.category === 'survival' || m.category === 'battle' || m.category === 'score';
     return true;
   });
-  if (pool.length === 0) pool = [...MINIGAMES];
+  if (basePool.length === 0) basePool = [...MINIGAMES];
+
+  let pool = basePool;
+  if (excludeIds && excludeIds.size > 0) {
+    const unused = pool.filter((m) => !excludeIds.has(m.id));
+    if (unused.length > 0) pool = unused;
+  }
   if (previousId && pool.length > 1) {
     pool = pool.filter((m) => m.id !== previousId);
   }
@@ -149,10 +178,10 @@ export function pickNextMinigame(
  * Determines whether a round should end early (before timer hits 0).
  * - race: ends when time <= 0 or all players finished
  * - survival: ends when remaining alive players <= threshold (or time <= 0)
- * - battle (tail_tag): ends when time <= 0
+ * - battle / score: ends when time <= 0
  */
 export function shouldEndRound(params: {
-  category: 'race' | 'survival' | 'battle';
+  category: MinigameCategory;
   timeRemaining: number;
   totalCount: number;
   aliveCount: number;
@@ -169,11 +198,115 @@ export function shouldEndRound(params: {
   return false;
 }
 
+export interface DifficultyProfile {
+  speedMult: number;
+  reactionScale: number;
+  intelligenceBonus: number;
+  aggressionBonus: number;
+  jumpAccuracy: number;
+}
+
+export function getDifficultyProfile(difficulty: Difficulty): DifficultyProfile {
+  switch (difficulty) {
+    case 'easy':
+      return {
+        speedMult: 0.78,
+        reactionScale: 1.45,
+        intelligenceBonus: -0.22,
+        aggressionBonus: -0.22,
+        jumpAccuracy: 0.72,
+      };
+    case 'hard':
+      return {
+        speedMult: 1.04,
+        reactionScale: 0.78,
+        intelligenceBonus: 0.16,
+        aggressionBonus: 0.16,
+        jumpAccuracy: 1.15,
+      };
+    case 'oni':
+      return {
+        speedMult: 1.13,
+        reactionScale: 0.52,
+        intelligenceBonus: 0.34,
+        aggressionBonus: 0.32,
+        jumpAccuracy: 1.32,
+      };
+    default:
+      return {
+        speedMult: 0.92,
+        reactionScale: 1.0,
+        intelligenceBonus: 0,
+        aggressionBonus: 0,
+        jumpAccuracy: 1.0,
+      };
+  }
+}
+
 /**
- * Computes seat position for the 4 rows x 5 columns classroom lobby.
- * Seating fills from TOP-RIGHT (back-right from camera perspective looking at seat fronts)
- * row by row toward left, then forward.
- * Join index 0 sits at row 0, col 4 (rightmost in top row).
+ * Optional elimination rule for large lobbies (>= 15 initial players):
+ * players finishing in the bottom half accumulate strikes; reaching 2 or 3
+ * eliminates them from subsequent rounds while preserving at least 2 survivors.
+ */
+export function applyBottomHalfElimination(params: {
+  rule: BottomHalfElimRule | undefined;
+  initialTotalPlayers: number;
+  players: PlayerInfo[];
+  results: RoundResultEntry[];
+}): { players: PlayerInfo[]; results: RoundResultEntry[] } {
+  const { rule, initialTotalPlayers, players, results } = params;
+  if (!rule || rule === 'off' || initialTotalPlayers < 15) {
+    return { players, results };
+  }
+  const threshold = rule === '2' ? 2 : 3;
+  const activeResults = results
+    .filter((r) => !players.find((p) => p.id === r.id)?.outOfTournament)
+    .sort((a, b) => a.rank - b.rank);
+
+  if (activeResults.length <= 2) {
+    return { players, results };
+  }
+
+  const safeCount = Math.ceil(activeResults.length / 2);
+  const bottomHalfIds = new Set(activeResults.slice(safeCount).map((r) => r.id));
+
+  let activeCount = players.filter((p) => !p.outOfTournament).length;
+  const eliminatedNow = new Set<string>();
+  const strikeMap = new Map<string, number>();
+
+  const nextPlayers = players.map((p) => {
+    if (p.outOfTournament) return p;
+    const prevStrikes = p.strikeCount ?? 0;
+    if (!bottomHalfIds.has(p.id)) {
+      strikeMap.set(p.id, prevStrikes);
+      return p;
+    }
+    const nextStrikes = prevStrikes + 1;
+    strikeMap.set(p.id, nextStrikes);
+    if (nextStrikes >= threshold && activeCount > 2) {
+      activeCount -= 1;
+      eliminatedNow.add(p.id);
+      return { ...p, strikeCount: nextStrikes, outOfTournament: true };
+    }
+    return { ...p, strikeCount: nextStrikes };
+  });
+
+  const nextResults = results.map((r) => {
+    const p = nextPlayers.find((pl) => pl.id === r.id);
+    return {
+      ...r,
+      strikeCount: strikeMap.get(r.id) ?? p?.strikeCount ?? 0,
+      eliminatedThisRound: eliminatedNow.has(r.id),
+      isOutOfTournament: p?.outOfTournament ?? false,
+    };
+  });
+
+  return { players: nextPlayers, results: nextResults };
+}
+
+/**
+ * Computes seat position for the 5 rows x 6 columns (30-seat) classroom lobby.
+ * Seating fills from TOP-RIGHT (row 0, col 5) row by row toward left, then forward.
  */
 export function getClassroomSeatTransform(seatIndex: number): {
   x: number;
@@ -183,30 +316,25 @@ export function getClassroomSeatTransform(seatIndex: number): {
   row: number;
   col: number;
 } {
-  const cols = 5;
-  const rows = 4;
+  const cols = 6;
+  const rows = 5;
   const totalSeats = rows * cols;
   const safeIdx = Math.max(0, seatIndex);
   const clampedSeat = safeIdx < totalSeats ? safeIdx : totalSeats - 1;
   const row = Math.floor(clampedSeat / cols);
-  // Start from top-right (when camera faces +Z looking at seat fronts at -Z/+Z,
-  // screen-right for camera at +Z looking at 0,0,0 is +X).
   const colFromRight = clampedSeat % cols;
   const col = cols - 1 - colFromRight;
 
-  const spacingX = 2.35;
-  const spacingZ = 2.45;
+  const spacingX = 2.08;
+  const spacingZ = 2.15;
   const x = (col - (cols - 1) / 2) * spacingX;
   const z = -((rows - 1) / 2) * spacingZ + row * spacingZ;
-  // Back row (row 0) at negative Z (farthest from camera at +Z), front row near +Z.
-  // Students sit facing +Z (toward the camera so camera sees chair front & student faces).
   if (safeIdx >= totalSeats) {
-    // Extra students beyond 20 stand neatly along the back aisle
     const overflow = safeIdx - totalSeats;
     return {
       x: ((overflow % 8) - 3.5) * 1.35,
       y: 0,
-      z: -((rows - 1) / 2) * spacingZ - 1.9 - Math.floor(overflow / 8) * 1.15,
+      z: -((rows - 1) / 2) * spacingZ - 1.8 - Math.floor(overflow / 8) * 1.1,
       rotY: 0,
       row: rows + Math.floor(overflow / 8),
       col: overflow % 8,
@@ -665,6 +793,11 @@ export function buildCpuPlayers(
       headAccessory: HEAD_ACCESSORY_OPTIONS[i % HEAD_ACCESSORY_OPTIONS.length].id,
       bodyType: BODY_TYPE_OPTIONS[(i + 1) % BODY_TYPE_OPTIONS.length].id,
       color: COLOR_SWATCHES[(i + 1) % COLOR_SWATCHES.length].hex,
+      hairStyle: HAIR_STYLE_OPTIONS[i % HAIR_STYLE_OPTIONS.length].id,
+      hairColor: HAIR_COLOR_SWATCHES[i % HAIR_COLOR_SWATCHES.length].hex,
+      shoeStyle: SHOE_STYLE_OPTIONS[i % SHOE_STYLE_OPTIONS.length].id,
+      backAccessory: BACK_ACCESSORY_OPTIONS[i % BACK_ACCESSORY_OPTIONS.length].id,
+      nameTag: NAME_TAG_OPTIONS[i % NAME_TAG_OPTIONS.length].id,
     };
     const personality: CpuPersonality =
       personalityMode === 'balanced'

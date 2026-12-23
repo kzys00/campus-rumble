@@ -22,6 +22,19 @@ const ALLOWED_MINIGAMES = new Set([
   'vanishing_floor',
   'color_floor',
   'tail_tag',
+  'seesaw_court',
+  'blackboard_sprint',
+  'slippery_hallway',
+  'hula_relay',
+  'dodgeball_cannon',
+  'wobbly_desks',
+  'musical_chairs',
+  'area_tug',
+  'hoop_jump',
+  'tamaire_dash',
+  'memory_catch',
+  'balloon_pop',
+  'summit_flag',
 ]);
 const ALLOWED_ARCHETYPES = new Set([
   'honor',
@@ -31,7 +44,7 @@ const ALLOWED_ARCHETYPES = new Set([
   'follower',
   'trickster',
 ]);
-const ALLOWED_DIFFICULTIES = new Set(['easy', 'normal', 'hard']);
+const ALLOWED_DIFFICULTIES = new Set(['easy', 'normal', 'hard', 'oni']);
 
 interface StrategyRequestBody {
   minigameId?: unknown;
@@ -97,7 +110,7 @@ async function startServer(): Promise<void> {
       ? body.difficulty
       : 'normal';
     const totalPlayers = Math.round(clampNum(body.totalPlayers, 1, 30, 8));
-    const roundNumber = Math.round(clampNum(body.roundNumber, 1, 7, 1));
+    const roundNumber = Math.round(clampNum(body.roundNumber, 1, 20, 1));
     const rawArchetypes = Array.isArray(body.archetypes) ? body.archetypes : [];
     const archetypes = [...new Set(rawArchetypes.filter((x): x is string => typeof x === 'string' && ALLOWED_ARCHETYPES.has(x)))];
     const requestedArchetypes = archetypes.length > 0
